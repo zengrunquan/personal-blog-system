@@ -90,7 +90,6 @@ public class MeApiServlet extends BaseApiServlet {
             // 空寄语不占用数据库空间，展示层会统一回退到系统默认文案。
             current.setBio(bio == null || bio.isEmpty() ? null : bio);
             if (!userService.updateProfile(current)) throw badRequest("UPDATE_FAILED", "资料更新失败");
-            request.getSession().setAttribute("loginUser", current);
             writeSuccess(response, DtoMapper.toUserDto(current), "资料已更新");
         });
     }
@@ -108,8 +107,6 @@ public class MeApiServlet extends BaseApiServlet {
                         user.getId(),
                         request.getContextPath()
                 );
-                user.setAvatar(uploaded.url);
-                request.getSession().setAttribute("loginUser", user);
                 writeCreated(response, uploaded, "头像已更新");
             } catch (IllegalArgumentException e) {
                 throw validation("file", e.getMessage());

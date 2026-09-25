@@ -3,6 +3,7 @@ package com.blog.dao.impl;
 import com.blog.dao.UserDao;
 import com.blog.entity.User;
 import com.blog.util.DBUtil;
+import com.blog.util.TransactionException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -72,6 +73,21 @@ public class UserDaoImpl implements UserDao {
             LOGGER.error("[UserDaoImpl#findById] 按ID查询用户失败，userId={}", id, e);
         }
         return null;
+    }
+
+    @Override
+    public User findForSession(Integer id) {
+        String sql = "SELECT * FROM user WHERE id = ?";
+        try (Connection conn = DBUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapRowToUser(rs) : null;
+            }
+        } catch (SQLException e) {
+            LOGGER.error("[UserDaoImpl#findForSession] 复核会话账号失败，userId={}", id, e);
+            throw new TransactionException(e);
+        }
     }
 
     @Override
@@ -227,7 +243,7 @@ public class UserDaoImpl implements UserDao {
         if (userId == null || status == null) {
             return false;
         }
-        String sql = "UPDATE user SET status = ? WHERE id = ?";
+        String sql = "UPDATE user SET status = ?, auth_version = auth_version + 1 WHERE id = ?";
         try (Connection conn = DBUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, status);
@@ -258,6 +274,7 @@ public class UserDaoImpl implements UserDao {
         user.setBio(rs.getString("bio"));
         user.setRole(rs.getInt("role"));
         user.setStatus(rs.getInt("status"));
+        user.setAuthVersion(rs.getLong("auth_version"));
         user.setCreateTime(rs.getTimestamp("create_time"));
         user.setUpdateTime(rs.getTimestamp("update_time"));
         return user;

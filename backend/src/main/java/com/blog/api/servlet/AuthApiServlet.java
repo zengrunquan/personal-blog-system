@@ -4,6 +4,7 @@ import com.blog.api.dto.UserDto;
 import com.blog.api.exception.ApiException;
 import com.blog.api.security.AuthenticatedSessionManager;
 import com.blog.api.security.CsrfTokenManager;
+import com.blog.api.security.CurrentPrincipal;
 import com.blog.api.support.DtoMapper;
 import com.blog.entity.User;
 import com.blog.service.UserService;
@@ -70,14 +71,24 @@ public class AuthApiServlet extends BaseApiServlet {
 
     private void getSession(HttpServletRequest request, HttpServletResponse response) throws IOException {
         HttpSession session = request.getSession(true);
-        Object loginUser = session.getAttribute("loginUser");
+        User loginUser = CurrentPrincipal.belongsTo(request, session)
+                ? CurrentPrincipal.optional(request) : null;
+        String csrfToken;
+        try {
+            csrfToken = CsrfTokenManager.getOrCreate(session);
+        } catch (IllegalStateException e) {
+            // 核验后的旧会话若被并发撤销，响应身份与令牌都改用新匿名会话。
+            session = request.getSession(true);
+            loginUser = null;
+            csrfToken = CsrfTokenManager.getOrCreate(session);
+        }
         JsonObject data = new JsonObject();
-        data.addProperty("authenticated", loginUser instanceof User);
+        data.addProperty("authenticated", loginUser != null);
         // 会话接口必须稳定返回 user 字段；使用 JsonNull 只保留这一处契约，不污染统一响应的联合类型。
-        data.add("user", loginUser instanceof User
-                ? gson.toJsonTree(DtoMapper.toUserDto((User) loginUser))
+        data.add("user", loginUser != null
+                ? gson.toJsonTree(DtoMapper.toUserDto(loginUser))
                 : JsonNull.INSTANCE);
-        data.addProperty("csrfToken", CsrfTokenManager.getOrCreate(session));
+        data.addProperty("csrfToken", csrfToken);
         writeSuccess(response, data);
     }
 

@@ -1,6 +1,7 @@
 package com.blog.api.servlet;
 
 import com.blog.api.upload.UploadStorage;
+import com.blog.api.security.CurrentPrincipal;
 import com.blog.entity.User;
 import com.blog.media.model.MediaType;
 import com.blog.media.service.MediaUploadService;
@@ -50,6 +51,7 @@ public class UploadsApiServletTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(session.getAttribute("loginUser")).thenReturn(user);
         when(request.getSession(false)).thenReturn(session);
+        when(request.getAttribute(CurrentPrincipal.REQUEST_ATTRIBUTE)).thenReturn(user);
         when(request.getPathInfo()).thenReturn(path);
         when(request.getPart("file")).thenReturn(part);
         when(request.getContextPath()).thenReturn("/blog");

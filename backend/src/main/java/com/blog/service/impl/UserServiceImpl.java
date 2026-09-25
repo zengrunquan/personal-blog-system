@@ -88,7 +88,7 @@ public class UserServiceImpl implements UserService {
         }
 
         // 检查用户状态
-        if (user.getStatus() != null && user.getStatus() == 0) {
+        if (!Integer.valueOf(1).equals(user.getStatus())) {
             return null; // 用户已被禁用
         }
 
@@ -112,6 +112,13 @@ public class UserServiceImpl implements UserService {
         if (user != null) {
             user.setPassword(null); // 不返回密码
         }
+        return user;
+    }
+
+    @Override
+    public User findForSession(Integer id) {
+        User user = userDao.findForSession(id);
+        if (user != null) user.setPassword(null);
         return user;
     }
 

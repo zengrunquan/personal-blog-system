@@ -39,6 +39,9 @@ public class User implements Serializable {
     /** 状态：0-禁用，1-正常 */
     private Integer status;
 
+    /** 账号状态变更时递增，旧 Session 据此失效。 */
+    private Long authVersion;
+
     /** 创建时间 */
     private Date createTime;
 
@@ -131,6 +134,14 @@ public class User implements Serializable {
 
     public void setStatus(Integer status) {
         this.status = status;
+    }
+
+    public Long getAuthVersion() {
+        return authVersion;
+    }
+
+    public void setAuthVersion(Long authVersion) {
+        this.authVersion = authVersion;
     }
 
     public Date getCreateTime() {

@@ -19,6 +19,21 @@ import static org.junit.Assert.assertTrue;
 public class UserServicePasswordMigrationTest {
 
     @Test
+    public void sessionLookupShouldRemovePasswordHashBeforeReturningCurrentUser() {
+        User storedUser = createStoredUser(PasswordUtil.hash("SessionPass123"));
+        storedUser.setAuthVersion(4L);
+        UserDao userDao = createUserDao((proxy, method, args) ->
+                "findForSession".equals(method.getName()) ? storedUser
+                        : defaultValue(method.getReturnType()));
+
+        User current = createService(userDao).findForSession(7);
+
+        assertNotNull(current);
+        assertNull(current.getPassword());
+        assertTrue(current.getAuthVersion() == 4L);
+    }
+
+    @Test
     public void registerShouldStoreBcryptPassword() throws Exception {
         AtomicReference<User> insertedUser = new AtomicReference<>();
         UserDao userDao = createUserDao((proxy, method, args) -> {

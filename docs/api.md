@@ -17,7 +17,9 @@ type ApiResponse<T> =
     }
 ```
 
-常见错误码：`INVALID_JSON`、`VALIDATION_ERROR`、`AUTH_REQUIRED`、`ADMIN_REQUIRED`、`FORBIDDEN`、`CSRF_INVALID`、`NOT_FOUND`、`INTERNAL_ERROR`。
+常见错误码：`INVALID_JSON`、`VALIDATION_ERROR`、`AUTH_REQUIRED`、`AUTH_CHECK_UNAVAILABLE`、`ADMIN_REQUIRED`、`FORBIDDEN`、`CSRF_INVALID`、`NOT_FOUND`、`INTERNAL_ERROR`。
+
+携带登录 Session 的请求会复核数据库账号状态与会话版本。账号禁用、删除或旧版本失效后，受保护接口返回 `401 AUTH_REQUIRED`；公开接口以访客身份继续处理。数据库暂时无法完成核验时返回 `503 AUTH_CHECK_UNAVAILABLE`，不放行该请求，也不销毁 Session。重新启用账号不会恢复已失效的旧 Session。写接口仍要求 CSRF Token。
 
 ## 会话
 

@@ -9,9 +9,12 @@
 | 目标结构 | 迁移文件 |
 | --- | --- |
 | 用户个人寄语 `user.bio` | [新增 bio 字段](../database/migrations/2026-08-25-add-user-bio.sql) |
+| 账号会话版本 `user.auth_version` | [新增会话版本字段](../database/migrations/2026-09-25-add-user-auth-version.sql) |
 | 媒体资产与引用表 | [媒体生命周期结构](../database/migrations/2026-08-31-add-media-lifecycle.sql) |
 
 先核对已有结构，再选择所需迁移；不要盲目重复执行。媒体历史回填、人工核对和启用清理的顺序见[媒体运行手册](media-lifecycle-runbook.md)。数据库备份和迁移结果应保存在自己的维护记录中，不提交真实数据。
+
+会话版本迁移须在部署新后端前完成；不能新旧后端混用。迁移后，部署前已存在且不带版本的 Session 会在首次 API 请求时失效，需要重新取得匿名 CSRF Token 后登录。管理员每次更新账号状态都会递增版本，因此即使立即重新启用，旧 Session 也不会恢复。现有业务库不得运行带有 `DROP TABLE` 的 `init-database.sql`。
 
 ## 页面与接口兼容
 

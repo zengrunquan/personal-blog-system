@@ -2,6 +2,7 @@ package com.blog.api.servlet;
 
 import com.blog.api.dto.ArticleDto;
 import com.blog.api.response.PageResult;
+import com.blog.api.security.CurrentPrincipal;
 import com.blog.api.support.DtoMapper;
 import com.blog.entity.Article;
 import com.blog.entity.User;
@@ -195,10 +196,7 @@ public class ArticlesApiServlet extends BaseApiServlet {
     }
 
     private User optionalUser(HttpServletRequest request) {
-        Object user = request.getSession(false) == null
-                ? null
-                : request.getSession(false).getAttribute("loginUser");
-        return user instanceof User ? (User) user : null;
+        return CurrentPrincipal.optional(request);
     }
 
     private Integer nullableId(String value) {

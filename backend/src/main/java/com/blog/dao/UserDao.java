@@ -37,6 +37,9 @@ public interface UserDao {
      */
     User findById(Integer id);
 
+    /** 会话复核专用查询；数据库读取失败须抛异常，不能伪装成账号不存在。 */
+    User findForSession(Integer id);
+
     /**
      * 检查用户名是否存在
      *

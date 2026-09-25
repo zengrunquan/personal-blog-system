@@ -43,6 +43,9 @@ public interface UserService {
      */
     User findById(Integer id);
 
+    /** 查询当前会话的权威账号状态；数据库故障向上抛出。 */
+    User findForSession(Integer id);
+
     /**
      * 更新用户信息
      *

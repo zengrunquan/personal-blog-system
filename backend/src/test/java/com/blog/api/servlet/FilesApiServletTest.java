@@ -1,6 +1,7 @@
 package com.blog.api.servlet;
 
 import com.blog.api.upload.UploadStorage;
+import com.blog.api.security.CurrentPrincipal;
 import com.blog.entity.User;
 import com.blog.media.service.AttachmentDownloadNameService;
 import com.blog.util.TransactionException;
@@ -227,6 +228,7 @@ public class FilesApiServletTest {
         when(session.getAttribute("loginUser")).thenReturn(user);
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getSession(false)).thenReturn(session);
+        when(request.getAttribute(CurrentPrincipal.REQUEST_ATTRIBUTE)).thenReturn(user);
         when(request.getPathInfo()).thenReturn(pathInfo);
         when(request.getMethod()).thenReturn("GET");
         when(request.getRequestURI()).thenReturn("/api/files" + pathInfo);

@@ -54,3 +54,7 @@ src/main/webapp/uploads/
 backend/src/main/webapp/uploads/
 src/main/webapp/WEB-INF/private-uploads/
 backend/src/main/webapp/WEB-INF/private-uploads/
+
+# 其他
+AGENTS.md
+.agents

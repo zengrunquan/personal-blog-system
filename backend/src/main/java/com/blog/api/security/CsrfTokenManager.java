@@ -31,7 +31,13 @@ public final class CsrfTokenManager {
     public static boolean isValid(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
         if (session == null) return false;
-        Object stored = session.getAttribute(SESSION_KEY);
+        Object stored;
+        try {
+            stored = session.getAttribute(SESSION_KEY);
+        } catch (IllegalStateException e) {
+            // 并发撤权可能在身份复核后销毁会话，此时旧令牌也必须失效。
+            return false;
+        }
         String submitted = request.getHeader(HEADER_NAME);
         if (!(stored instanceof String) || submitted == null) return false;
         return MessageDigest.isEqual(

@@ -2,6 +2,7 @@ package com.blog.api.servlet;
 
 import com.blog.api.exception.ApiException;
 import com.blog.api.response.ApiResponse;
+import com.blog.api.security.CurrentPrincipal;
 import com.blog.entity.User;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -15,7 +16,6 @@ import org.apache.logging.log4j.Logger;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
-import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.util.Collections;
 
@@ -122,13 +122,12 @@ public abstract class BaseApiServlet extends HttpServlet {
     }
 
     protected User requireUser(HttpServletRequest request) {
-        HttpSession session = request.getSession(false);
-        Object user = session == null ? null : session.getAttribute("loginUser");
-        if (!(user instanceof User)) {
+        User user = CurrentPrincipal.optional(request);
+        if (user == null) {
             throw new ApiException(HttpServletResponse.SC_UNAUTHORIZED,
                     "AUTH_REQUIRED", "登录状态已失效，请重新登录");
         }
-        return (User) user;
+        return user;
     }
 
     protected int intQuery(HttpServletRequest request, String name, int defaultValue, int min, int max) {
