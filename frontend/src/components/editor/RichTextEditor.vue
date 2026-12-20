@@ -22,15 +22,22 @@ import {
 import { uploadApi } from '@/api/blog'
 import { AppError } from '@/api/types'
 
-const props = defineProps<{ modelValue: string }>()
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const props = withDefaults(defineProps<{ modelValue: string; disabled?: boolean }>(), {
+  disabled: false,
+})
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  'uploading-change': [value: boolean]
+}>()
 const imageInput = ref<HTMLInputElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploadError = ref('')
 const uploading = ref(false)
+let isAlive = true
 
 const editor = useEditor({
   content: props.modelValue,
+  editable: !props.disabled,
   extensions: [
     StarterKit,
     Link.configure({ openOnClick: false, HTMLAttributes: { rel: 'noopener noreferrer nofollow' } }),
@@ -55,8 +62,16 @@ watch(
   },
 )
 
+watch(
+  () => props.disabled,
+  (disabled) => {
+    // 保存锁只改变交互权限，不能把 TipTap 的程序性更新当成用户编辑。
+    editor.value?.setEditable(!disabled, false)
+  },
+)
+
 function setLink(): void {
-  if (!editor.value) return
+  if (!editor.value || props.disabled) return
   const previous = editor.value.getAttributes('link').href as string | undefined
   const href = window.prompt('请输入链接地址', previous ?? 'https://')
   if (href === null) return
@@ -70,20 +85,30 @@ function setLink(): void {
 async function uploadImage(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file || !editor.value) return
+  const currentEditor = editor.value
+  if (!file || !currentEditor || props.disabled || uploading.value) {
+    input.value = ''
+    return
+  }
   uploading.value = true
+  emit('uploading-change', true)
   uploadError.value = ''
   try {
     const uploaded = await uploadApi.image(file)
-    editor.value.chain().focus().setImage({ src: uploaded.url, alt: uploaded.originalName }).run()
+    if (!isAlive || editor.value !== currentEditor) return
+    currentEditor.chain().focus().setImage({ src: uploaded.url, alt: uploaded.originalName }).run()
   } catch (error) {
+    if (!isAlive || editor.value !== currentEditor) return
     uploadError.value = error instanceof AppError ? error.message : '图片上传失败'
     console.error(
       `[DEBUG] ${new Date().toISOString()} [RichTextEditor.uploadImage] 上传失败`,
       error,
     )
   } finally {
-    uploading.value = false
+    if (isAlive && editor.value === currentEditor) {
+      uploading.value = false
+      emit('uploading-change', false)
+    }
     input.value = ''
   }
 }
@@ -91,27 +116,40 @@ async function uploadImage(event: Event): Promise<void> {
 async function uploadFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file || !editor.value) return
+  const currentEditor = editor.value
+  if (!file || !currentEditor || props.disabled || uploading.value) {
+    input.value = ''
+    return
+  }
   uploading.value = true
+  emit('uploading-change', true)
   uploadError.value = ''
   try {
     const uploaded = await uploadApi.file(file)
+    if (!isAlive || editor.value !== currentEditor) return
     const safeName = uploaded.originalName.replace(/[<>&"']/g, '')
-    editor.value
+    currentEditor
       .chain()
       .focus()
       .insertContent(`<p><a href="${uploaded.url}" rel="nofollow">下载附件：${safeName}</a></p>`)
       .run()
   } catch (error) {
+    if (!isAlive || editor.value !== currentEditor) return
     uploadError.value = error instanceof AppError ? error.message : '附件上传失败'
     console.error(`[DEBUG] ${new Date().toISOString()} [RichTextEditor.uploadFile] 上传失败`, error)
   } finally {
-    uploading.value = false
+    if (isAlive && editor.value === currentEditor) {
+      uploading.value = false
+      emit('uploading-change', false)
+    }
     input.value = ''
   }
 }
 
-onBeforeUnmount(() => editor.value?.destroy())
+onBeforeUnmount(() => {
+  isAlive = false
+  editor.value?.destroy()
+})
 </script>
 
 <template>
@@ -120,6 +158,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="一级标题"
+        :disabled="disabled"
         :class="{ active: editor.isActive('heading', { level: 1 }) }"
         @click="editor.chain().focus().toggleHeading({ level: 1 }).run()"
       >
@@ -128,6 +167,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="二级标题"
+        :disabled="disabled"
         :class="{ active: editor.isActive('heading', { level: 2 }) }"
         @click="editor.chain().focus().toggleHeading({ level: 2 }).run()"
       >
@@ -136,6 +176,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="粗体"
+        :disabled="disabled"
         :class="{ active: editor.isActive('bold') }"
         @click="editor.chain().focus().toggleBold().run()"
       >
@@ -144,6 +185,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="斜体"
+        :disabled="disabled"
         :class="{ active: editor.isActive('italic') }"
         @click="editor.chain().focus().toggleItalic().run()"
       >
@@ -152,6 +194,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="无序列表"
+        :disabled="disabled"
         :class="{ active: editor.isActive('bulletList') }"
         @click="editor.chain().focus().toggleBulletList().run()"
       >
@@ -160,6 +203,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="有序列表"
+        :disabled="disabled"
         :class="{ active: editor.isActive('orderedList') }"
         @click="editor.chain().focus().toggleOrderedList().run()"
       >
@@ -168,6 +212,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="引用"
+        :disabled="disabled"
         :class="{ active: editor.isActive('blockquote') }"
         @click="editor.chain().focus().toggleBlockquote().run()"
       >
@@ -176,6 +221,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="代码块"
+        :disabled="disabled"
         :class="{ active: editor.isActive('codeBlock') }"
         @click="editor.chain().focus().toggleCodeBlock().run()"
       >
@@ -184,22 +230,33 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="链接"
+        :disabled="disabled"
         :class="{ active: editor.isActive('link') }"
         @click="setLink"
       >
         <Link2 :size="18" />
       </button>
-      <button type="button" title="上传图片" :disabled="uploading" @click="imageInput?.click()">
+      <button
+        type="button"
+        title="上传图片"
+        :disabled="disabled || uploading"
+        @click="imageInput?.click()"
+      >
         <ImagePlus :size="18" />
       </button>
-      <button type="button" title="上传附件" :disabled="uploading" @click="fileInput?.click()">
+      <button
+        type="button"
+        title="上传附件"
+        :disabled="disabled || uploading"
+        @click="fileInput?.click()"
+      >
         <FileUp :size="18" />
       </button>
       <span class="toolbar-spacer"></span>
       <button
         type="button"
         title="撤销"
-        :disabled="!editor.can().undo()"
+        :disabled="disabled || !editor.can().undo()"
         @click="editor.chain().focus().undo().run()"
       >
         <Undo2 :size="18" />
@@ -207,7 +264,7 @@ onBeforeUnmount(() => editor.value?.destroy())
       <button
         type="button"
         title="重做"
-        :disabled="!editor.can().redo()"
+        :disabled="disabled || !editor.can().redo()"
         @click="editor.chain().focus().redo().run()"
       >
         <Redo2 :size="18" />
@@ -219,9 +276,16 @@ onBeforeUnmount(() => editor.value?.destroy())
       class="visually-hidden"
       type="file"
       accept="image/jpeg,image/png,image/gif,image/webp"
+      :disabled="disabled || uploading"
       @change="uploadImage"
     />
-    <input ref="fileInput" class="visually-hidden" type="file" @change="uploadFile" />
+    <input
+      ref="fileInput"
+      class="visually-hidden"
+      type="file"
+      :disabled="disabled || uploading"
+      @change="uploadFile"
+    />
     <p v-if="uploadError" class="field-error">{{ uploadError }}</p>
   </div>
 </template>

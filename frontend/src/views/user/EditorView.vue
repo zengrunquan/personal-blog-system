@@ -1,54 +1,205 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  isNavigationFailure,
+  useRoute,
+  useRouter,
+  type RouteLocationNormalized,
+} from 'vue-router'
 import { Eye, Save } from 'lucide-vue-next'
 import DOMPurify from 'dompurify'
-import { useRoute, useRouter } from 'vue-router'
 import { articleApi, publicApi } from '@/api/blog'
 import type { Article, Category } from '@/api/types'
 import { AppError } from '@/api/types'
 import PageState from '@/components/common/PageState.vue'
 import RichTextEditor from '@/components/editor/RichTextEditor.vue'
 
-const route = useRoute()
-const router = useRouter()
-const articleId = computed(() => (route.params.id ? Number(route.params.id) : null))
-const form = reactive<Article>({
-  title: '',
-  content: '<p></p>',
-  summary: '',
-  coverImage: '',
-  categoryId: 0,
-  status: 1,
-})
-const categories = ref<Category[]>([])
-const loading = ref(true)
-const busy = ref(false)
-const error = ref('')
-const fieldErrors = ref<Record<string, string>>({})
-const preview = ref(false)
-const safePreview = computed(() => DOMPurify.sanitize(form.content))
+type ArticleForm = Pick<
+  Article,
+  'title' | 'content' | 'summary' | 'coverImage' | 'categoryId' | 'status'
+>
 
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = ''
-  try {
-    const list = await publicApi.articles({ page: 1, pageSize: 1 })
-    categories.value = list.categories
-    if (!form.categoryId && categories.value[0]) form.categoryId = categories.value[0].id
-    if (articleId.value) {
-      const data = await publicApi.article(articleId.value)
-      Object.assign(form, data.article)
-    }
-  } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '编辑器加载失败'
-    console.error(`[DEBUG] ${new Date().toISOString()} [EditorView.load] 加载失败`, caught)
-  } finally {
-    loading.value = false
+type EditorTarget =
+  | { kind: 'new'; key: 'new' }
+  | { kind: 'edit'; key: `edit:${number}`; id: number }
+  | { kind: 'invalid'; key: string }
+
+function resolveTarget(
+  location: Pick<RouteLocationNormalized, 'name' | 'params' | 'path'>,
+): EditorTarget {
+  if (location.name === 'editor-new') return { kind: 'new', key: 'new' }
+  if (location.name !== 'editor-edit') return { kind: 'invalid', key: `invalid:${location.path}` }
+
+  const rawId = location.params.id
+  if (typeof rawId !== 'string' || !/^\d+$/.test(rawId))
+    return { kind: 'invalid', key: `invalid:${location.path}` }
+
+  const id = Number(rawId)
+  if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647)
+    return { kind: 'invalid', key: `invalid:${location.path}` }
+
+  return { kind: 'edit', key: `edit:${id}`, id }
+}
+
+function emptyForm(): ArticleForm {
+  return {
+    title: '',
+    content: '<p></p>',
+    summary: '',
+    coverImage: '',
+    categoryId: 0,
+    status: 1,
   }
 }
 
+const route = useRoute()
+const router = useRouter()
+const target = computed(() => resolveTarget(route))
+const form = reactive<ArticleForm>(emptyForm())
+const categories = ref<Category[]>([])
+const loadState = ref<'loading' | 'ready' | 'error'>('loading')
+const loadError = ref('')
+const saveError = ref('')
+const navigationError = ref('')
+const fieldErrors = ref<Record<string, string>>({})
+const preview = ref(false)
+const dirty = ref(false)
+const busy = ref(false)
+const saved = ref(false)
+const savedArticleId = ref<number | null>(null)
+const navigationBusy = ref(false)
+const uploading = ref(false)
+const sessionId = ref(0)
+const loadedTargetKey = ref<string | null>(null)
+const safePreview = computed(() => DOMPurify.sanitize(form.content))
+const ready = computed(
+  () => loadState.value === 'ready' && loadedTargetKey.value === target.value.key,
+)
+const canEdit = computed(() => ready.value && !busy.value && !saved.value)
+const canSave = computed(() => canEdit.value && !uploading.value)
+const formError = computed(() => saveError.value)
+
+let requestId = 0
+let disposed = false
+
+function isCurrentSession(id: number, expectedTarget: EditorTarget): boolean {
+  return (
+    !disposed &&
+    requestId === id &&
+    sessionId.value === id &&
+    target.value.key === expectedTarget.key
+  )
+}
+
+function resetSession(): void {
+  Object.assign(form, emptyForm())
+  categories.value = []
+  loadError.value = ''
+  saveError.value = ''
+  navigationError.value = ''
+  saved.value = false
+  savedArticleId.value = null
+  navigationBusy.value = false
+  fieldErrors.value = {}
+  preview.value = false
+  dirty.value = false
+  uploading.value = false
+  loadedTargetKey.value = null
+}
+
+function startLoad(expectedTarget: EditorTarget): void {
+  const id = ++requestId
+  sessionId.value = id
+  resetSession()
+
+  if (expectedTarget.kind === 'invalid') {
+    loadState.value = 'error'
+    loadError.value = '文章地址无效，无法加载编辑目标'
+    return
+  }
+
+  loadState.value = 'loading'
+  void load(id, expectedTarget)
+}
+
+async function load(id: number, expectedTarget: Exclude<EditorTarget, { kind: 'invalid' }>) {
+  try {
+    const list = await publicApi.articles({ page: 1, pageSize: 1 })
+    if (!isCurrentSession(id, expectedTarget)) return
+
+    let nextForm = emptyForm()
+    if (expectedTarget.kind === 'edit') {
+      const data = await publicApi.article(expectedTarget.id)
+      if (!isCurrentSession(id, expectedTarget)) return
+      if (data.article.id !== expectedTarget.id)
+        throw new AppError('文章详情与当前编辑目标不一致，请重新加载', 'ARTICLE_TARGET_MISMATCH')
+
+      nextForm = {
+        title: data.article.title,
+        content: data.article.content,
+        summary: data.article.summary ?? '',
+        coverImage: data.article.coverImage ?? '',
+        categoryId: data.article.categoryId,
+        status: data.article.status,
+      }
+    } else {
+      nextForm.categoryId = list.categories[0]?.id ?? 0
+    }
+
+    if (!isCurrentSession(id, expectedTarget)) return
+    categories.value = list.categories
+    Object.assign(form, nextForm)
+    loadedTargetKey.value = expectedTarget.key
+    loadState.value = 'ready'
+  } catch (caught) {
+    if (!isCurrentSession(id, expectedTarget)) return
+    loadError.value = caught instanceof AppError ? caught.message : '编辑器加载失败'
+    loadState.value = 'error'
+    console.error(`[DEBUG] ${new Date().toISOString()} [EditorView.load] 加载失败`, caught)
+  }
+}
+
+function retryLoad(): void {
+  startLoad(target.value)
+}
+
+function markDirty(): void {
+  if (!canEdit.value) return
+  dirty.value = true
+  saveError.value = ''
+  navigationError.value = ''
+}
+
+function allowNavigation(): boolean {
+  if (busy.value) {
+    navigationError.value = '文章正在保存，请稍后再离开'
+    return false
+  }
+  if (dirty.value || uploading.value)
+    return window.confirm('有未保存的修改，离开将丢失这些内容。确定离开吗？')
+  return true
+}
+
+onBeforeRouteUpdate((to, from) => {
+  if (resolveTarget(to).key === resolveTarget(from).key) return true
+  return allowNavigation()
+})
+
+onBeforeRouteLeave(() => allowNavigation())
+
 async function submit(): Promise<void> {
-  error.value = ''
+  if (uploading.value) {
+    saveError.value = '上传尚未完成，请等待上传结束后再保存'
+    return
+  }
+  if (!canEdit.value) {
+    return
+  }
+
+  saveError.value = ''
+  navigationError.value = ''
   fieldErrors.value = {}
   if (!form.title.trim()) {
     fieldErrors.value.title = '请输入文章标题'
@@ -62,49 +213,124 @@ async function submit(): Promise<void> {
     fieldErrors.value.content = '请输入文章正文'
     return
   }
+
+  const saveTarget = target.value
+  const saveSession = sessionId.value
+  if (!ready.value || loadedTargetKey.value !== saveTarget.key || saveTarget.kind === 'invalid')
+    return
+
+  const payload: ArticleForm = { ...form }
   busy.value = true
+  let savedArticle: Article | null = null
   try {
-    if (articleId.value) await articleApi.update(articleId.value, form)
-    else await articleApi.create(form)
-    await router.push({ name: 'me-articles' })
+    if (saveTarget.kind === 'edit') savedArticle = await articleApi.update(saveTarget.id, payload)
+    else savedArticle = await articleApi.create(payload)
   } catch (caught) {
-    if (caught instanceof AppError) {
-      error.value = caught.message
-      fieldErrors.value = caught.fieldErrors ?? {}
-    } else error.value = '文章保存失败'
-    console.error(`[DEBUG] ${new Date().toISOString()} [EditorView.submit] 保存失败`, caught)
+    if (isCurrentSession(saveSession, saveTarget)) {
+      if (caught instanceof AppError) {
+        saveError.value = caught.message
+        fieldErrors.value = caught.fieldErrors ?? {}
+      } else saveError.value = '文章保存失败'
+      console.error(`[DEBUG] ${new Date().toISOString()} [EditorView.submit] 保存失败`, caught)
+    }
   } finally {
-    busy.value = false
+    if (sessionId.value === saveSession) busy.value = false
+  }
+
+  if (!savedArticle || !isCurrentSession(saveSession, saveTarget)) return
+  savedArticleId.value = savedArticle.id ?? (saveTarget.kind === 'edit' ? saveTarget.id : null)
+  saved.value = true
+  dirty.value = false
+  await navigateToArticles(saveSession, saveTarget)
+}
+
+async function navigateToArticles(saveSession: number, saveTarget: EditorTarget): Promise<void> {
+  if (!saved.value || navigationBusy.value || !isCurrentSession(saveSession, saveTarget)) {
+    return
+  }
+
+  navigationError.value = ''
+  navigationBusy.value = true
+  try {
+    const failure = await router.push({ name: 'me-articles' })
+    if (!isCurrentSession(saveSession, saveTarget)) return
+    if (failure && isNavigationFailure(failure)) {
+      navigationError.value = '文章已保存，但无法打开我的文章。请重试跳转。'
+      console.error(
+        `[DEBUG] ${new Date().toISOString()} [EditorView.navigateToArticles] 路由未完成`,
+        { articleId: savedArticleId.value, error: failure },
+      )
+    }
+  } catch (caught) {
+    if (!isCurrentSession(saveSession, saveTarget)) return
+    navigationError.value = '文章已保存，但无法打开我的文章。请重试跳转。'
+    console.error(`[DEBUG] ${new Date().toISOString()} [EditorView.navigateToArticles] 跳转失败`, {
+      articleId: savedArticleId.value,
+      error: caught,
+    })
+  } finally {
+    if (isCurrentSession(saveSession, saveTarget)) navigationBusy.value = false
   }
 }
 
-onMounted(() => void load())
+async function retryNavigation(): Promise<void> {
+  await navigateToArticles(sessionId.value, target.value)
+}
+
+const editorUploadHandler = computed(() => {
+  const editorSession = sessionId.value
+  return (value: boolean) => {
+    if (editorSession === sessionId.value && ready.value) uploading.value = value
+  }
+})
+
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+  if (saved.value || (!dirty.value && !uploading.value && !busy.value)) return
+  event.preventDefault()
+}
+
+watch(
+  () => target.value.key,
+  () => {
+    startLoad(target.value)
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
+})
+onBeforeUnmount(() => {
+  disposed = true
+  requestId += 1
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+})
 </script>
 
 <template>
   <section class="page-container editor-page page-section">
-    <PageState v-if="loading" type="loading" />
+    <PageState v-if="loadState === 'loading'" type="loading" />
     <PageState
-      v-else-if="error && !categories.length"
+      v-else-if="loadState === 'error'"
       type="error"
-      :message="error"
-      @retry="load"
+      :message="loadError"
+      @retry="retryLoad"
     />
-    <form v-else class="editor-paper editor-form" @submit.prevent="submit">
+    <form v-else-if="ready" class="editor-paper editor-form" @submit.prevent="submit">
       <header class="editor-header">
         <div>
-          <p class="page-kicker">{{ articleId ? 'Revise' : 'New story' }}</p>
-          <h1>{{ articleId ? '编辑文章' : '写一篇新文章' }}</h1>
+          <p class="page-kicker">{{ target.kind === 'edit' ? 'Revise' : 'New story' }}</p>
+          <h1>{{ target.kind === 'edit' ? '编辑文章' : '写一篇新文章' }}</h1>
         </div>
         <div class="editor-actions">
-          <button class="button" type="button" @click="preview = !preview">
+          <button class="button" type="button" :disabled="!canEdit" @click="preview = !preview">
             <Eye :size="17" />{{ preview ? '返回编辑' : '预览' }}</button
-          ><button class="button button--primary" type="submit" :disabled="busy">
-            <Save :size="17" />{{ busy ? '保存中…' : '保存文章' }}
+          ><button class="button button--primary" type="submit" :disabled="!canSave">
+            <Save :size="17" />{{ busy ? '保存中…' : saved ? '文章已保存' : '保存文章' }}
           </button>
         </div>
       </header>
-      <template v-if="!preview">
+      <div v-show="!preview" class="editor-fields">
         <div class="form-field">
           <label for="title">标题</label
           ><input
@@ -113,13 +339,21 @@ onMounted(() => void load())
             class="form-control title-input"
             maxlength="200"
             placeholder="给这篇文章一个清楚的标题"
+            :disabled="!canEdit"
+            @input="markDirty"
           />
           <p v-if="fieldErrors.title" class="field-error">{{ fieldErrors.title }}</p>
         </div>
         <div class="editor-meta-grid">
           <div class="form-field">
             <label for="category">分类</label
-            ><select id="category" v-model="form.categoryId" class="form-control">
+            ><select
+              id="category"
+              v-model="form.categoryId"
+              class="form-control"
+              :disabled="!canEdit"
+              @change="markDirty"
+            >
               <option v-for="category in categories" :key="category.id" :value="category.id">
                 {{ category.name }}
               </option>
@@ -128,7 +362,13 @@ onMounted(() => void load())
           </div>
           <div class="form-field">
             <label for="status">状态</label
-            ><select id="status" v-model="form.status" class="form-control">
+            ><select
+              id="status"
+              v-model="form.status"
+              class="form-control"
+              :disabled="!canEdit"
+              @change="markDirty"
+            >
               <option :value="1">发布</option>
               <option :value="0">草稿</option>
             </select>
@@ -142,14 +382,23 @@ onMounted(() => void load())
             class="form-control"
             maxlength="500"
             placeholder="留空时将从正文自动生成"
+            :disabled="!canEdit"
+            @input="markDirty"
           ></textarea>
         </div>
         <div class="form-field">
-          <span class="field-label">正文</span><RichTextEditor v-model="form.content" />
+          <span class="field-label">正文</span>
+          <RichTextEditor
+            :key="sessionId"
+            v-model="form.content"
+            :disabled="!canEdit"
+            @update:model-value="markDirty"
+            @uploading-change="editorUploadHandler"
+          />
           <p v-if="fieldErrors.content" class="field-error">{{ fieldErrors.content }}</p>
         </div>
-      </template>
-      <article v-else class="preview-paper">
+      </div>
+      <article v-if="preview" class="preview-paper">
         <p class="page-kicker">
           {{ categories.find((item) => item.id === form.categoryId)?.name || '未分类' }}
         </p>
@@ -157,7 +406,19 @@ onMounted(() => void load())
         <p v-if="form.summary" class="preview-summary">{{ form.summary }}</p>
         <div class="preview-body" v-html="safePreview"></div>
       </article>
-      <p v-if="error" class="form-error">{{ error }}</p>
+      <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+      <p v-if="navigationError && !saved" class="form-error" role="alert">
+        {{ navigationError }}
+      </p>
+      <div v-if="saved && navigationError" class="form-error" role="alert">
+        <p>{{ navigationError }}</p>
+        <button class="button" type="button" :disabled="navigationBusy" @click="retryNavigation">
+          重试跳转
+        </button>
+      </div>
+      <p v-else-if="saved && navigationBusy" class="form-error" role="status">
+        文章已保存，正在打开我的文章…
+      </p>
     </form>
   </section>
 </template>
@@ -170,6 +431,10 @@ onMounted(() => void load())
   display: grid;
   gap: var(--space-5);
   padding: clamp(1.25rem, 4vw, 2.5rem);
+}
+.editor-fields {
+  display: grid;
+  gap: var(--space-5);
 }
 .editor-header {
   display: flex;

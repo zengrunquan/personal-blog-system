@@ -41,6 +41,8 @@ personal-blog-system/
 3. **构建并启动后端。** 按[工具链指南](docs/java-maven-toolchain.md)设置 JDK 21 和 Tomcat 9 路径，依次安装前端依赖、构建前端、运行 `mvnw.cmd package`，最后执行 `scripts/dev-backend.ps1`。脚本不会自动构建。
 4. **访问应用。** 默认地址为 `http://localhost:8080/personal_blog_system_war_exploded/`。IDEA 配置、仅检查环境的 `-Check` 用法和端口排错也见工具链指南。
 
+编辑器会根据当前文章地址加载内容。修改后切换文章或离开页面时，浏览器会询问是否丢弃未保存内容；取消后仍留在当前编辑内容。图片或附件上传完成前不能保存，刷新或关闭页面时也会提示尚未保存的修改。
+
 如需前端热更新，在另一个终端从项目根目录执行：
 
 ```powershell
