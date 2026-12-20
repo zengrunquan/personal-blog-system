@@ -11,7 +11,7 @@ import java.lang.reflect.Proxy;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -30,11 +30,11 @@ public class UserServicePasswordMigrationTest {
 
         assertNotNull(current);
         assertNull(current.getPassword());
-        assertTrue(current.getAuthVersion() == 4L);
+        assertEquals(Long.valueOf(4L), current.getAuthVersion());
     }
 
     @Test
-    public void registerShouldStoreBcryptPassword() throws Exception {
+    public void registerShouldStoreBcryptPassword() {
         AtomicReference<User> insertedUser = new AtomicReference<>();
         UserDao userDao = createUserDao((proxy, method, args) -> {
             if ("existsByUsername".equals(method.getName())) {
@@ -58,12 +58,11 @@ public class UserServicePasswordMigrationTest {
         assertNull(result);
         assertNotNull(insertedUser.get());
         assertTrue(PasswordUtil.verify("StrongPass123!", insertedUser.get().getPassword()));
-        assertFalse(PasswordUtil.needsRehash(insertedUser.get().getPassword()));
     }
 
     @Test
-    public void changePasswordShouldStoreBcryptPassword() throws Exception {
-        User storedUser = createStoredUser("0192023a7bbd73250516f069df18b500");
+    public void changePasswordShouldVerifyBcryptAndStoreNewBcryptPassword() {
+        User storedUser = createStoredUser(PasswordUtil.hash("OldPass123!"));
         AtomicReference<String> updatedHash = new AtomicReference<>();
         UserDao userDao = createUserDao((proxy, method, args) -> {
             if ("findById".equals(method.getName())) {
@@ -77,90 +76,52 @@ public class UserServicePasswordMigrationTest {
         });
         UserServiceImpl service = createService(userDao);
 
-        String result = service.changePassword(7, "admin123", "NewPass123!");
+        String result = service.changePassword(7, "OldPass123!", "NewPass123!");
 
         assertNull(result);
         assertTrue(PasswordUtil.verify("NewPass123!", updatedHash.get()));
-        assertFalse(PasswordUtil.needsRehash(updatedHash.get()));
     }
 
     @Test
-    public void loginShouldUpgradeLegacyMd5PasswordToBcrypt() throws Exception {
-        User storedUser = createStoredUser("0192023a7bbd73250516f069df18b500");
-        AtomicInteger updateCount = new AtomicInteger();
-        AtomicReference<String> updatedHash = new AtomicReference<>();
-        UserServiceImpl service = createService(storedUser, true, updateCount, updatedHash);
-
-        User loggedInUser = service.login("legacy-user", "admin123");
-
-        assertNotNull(loggedInUser);
-        assertNull("登录成功后不应向上层返回密码哈希", loggedInUser.getPassword());
-        assertTrue("旧 MD5 登录成功后必须更新密码", updateCount.get() == 1);
-        assertTrue(PasswordUtil.verify("admin123", updatedHash.get()));
-        assertFalse(PasswordUtil.needsRehash(updatedHash.get()));
-    }
-
-    @Test
-    public void loginShouldNotRewriteExistingBcryptPassword() throws Exception {
+    public void loginShouldVerifyBcryptAndNotRewritePassword() {
         User storedUser = createStoredUser(PasswordUtil.hash("admin123"));
         AtomicInteger updateCount = new AtomicInteger();
-        UserServiceImpl service = createService(
-                storedUser,
-                true,
-                updateCount,
-                new AtomicReference<>()
-        );
-
-        User loggedInUser = service.login("legacy-user", "admin123");
-
-        assertNotNull(loggedInUser);
-        assertTrue("已有 BCrypt 哈希不应重复写回", updateCount.get() == 0);
-    }
-
-    @Test
-    public void loginShouldContinueWhenLegacyHashUpgradeFails() throws Exception {
-        User storedUser = createStoredUser("0192023a7bbd73250516f069df18b500");
-        AtomicInteger updateCount = new AtomicInteger();
-        UserServiceImpl service = createService(
-                storedUser,
-                false,
-                updateCount,
-                new AtomicReference<>()
-        );
-
-        User loggedInUser = service.login("legacy-user", "admin123");
-
-        assertNotNull("旧密码已验证成功时，升级失败不应锁定用户", loggedInUser);
-        assertTrue(updateCount.get() == 1);
-    }
-
-    private User createStoredUser(String passwordHash) {
-        User user = new User();
-        user.setId(7);
-        user.setUsername("legacy-user");
-        user.setPassword(passwordHash);
-        user.setStatus(1);
-        return user;
-    }
-
-    private UserServiceImpl createService(
-            User storedUser,
-            boolean updateResult,
-            AtomicInteger updateCount,
-            AtomicReference<String> updatedHash
-    ) throws Exception {
         UserDao userDao = createUserDao((proxy, method, args) -> {
             if ("findByUsername".equals(method.getName())) {
                 return storedUser;
             }
             if ("updatePassword".equals(method.getName())) {
                 updateCount.incrementAndGet();
-                updatedHash.set((String) args[1]);
-                return updateResult;
+                return true;
             }
             return defaultValue(method.getReturnType());
         });
-        return createService(userDao);
+        UserServiceImpl service = createService(userDao);
+
+        User loggedInUser = service.login("bcrypt-user", "admin123");
+
+        assertNotNull(loggedInUser);
+        assertNull("登录成功后不应向上层返回密码哈希", loggedInUser.getPassword());
+        assertEquals("BCrypt 哈希登录不应重复写回密码", 0, updateCount.get());
+    }
+
+    @Test
+    public void loginShouldRejectUnsaltedMd5Hash() {
+        User storedUser = createStoredUser("0192023a7bbd73250516f069df18b500");
+        UserDao userDao = createUserDao((proxy, method, args) ->
+                "findByUsername".equals(method.getName()) ? storedUser
+                        : defaultValue(method.getReturnType()));
+
+        assertNull("无盐 MD5 密码哈希必须被拒绝", createService(userDao).login("legacy-user", "admin123"));
+    }
+
+    private User createStoredUser(String passwordHash) {
+        User user = new User();
+        user.setId(7);
+        user.setUsername("bcrypt-user");
+        user.setPassword(passwordHash);
+        user.setStatus(1);
+        return user;
     }
 
     private UserDao createUserDao(InvocationHandler invocationHandler) {

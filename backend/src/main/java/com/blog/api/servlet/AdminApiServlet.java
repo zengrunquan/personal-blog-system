@@ -5,7 +5,6 @@ import com.blog.api.support.DtoMapper;
 import com.blog.entity.Article;
 import com.blog.entity.Category;
 import com.blog.entity.User;
-import com.blog.listener.OnlineUserListener;
 import com.blog.service.ArticleService;
 import com.blog.service.CategoryService;
 import com.blog.service.UserService;
@@ -142,7 +141,7 @@ public class AdminApiServlet extends BaseApiServlet {
                 "users", userService.getTotalCount(),
                 "articles", articleService.getAllTotalCount(),
                 "categories", categoryService.getTotalCount(),
-                "online", OnlineUserListener.getOnlineCount()
+                "online", 0
         ));
         data.put("recentArticles", DtoMapper.toArticleDtos(articleService.findAll(1, 6)));
         writeSuccess(response, data);

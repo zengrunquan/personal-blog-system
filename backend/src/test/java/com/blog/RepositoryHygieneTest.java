@@ -19,10 +19,15 @@ public class RepositoryHygieneTest {
         String gitignore = Files.readString(GITIGNORE_PATH);
 
         assertTrue("必须忽略 Maven 编译产物目录 target/", gitignore.contains("target/"));
+        assertTrue("必须忽略前端依赖包 node_modules/", gitignore.contains("node_modules/"));
+        assertTrue("必须忽略前端构建产物 frontend/dist/", gitignore.contains("frontend/dist/"));
         assertTrue("必须忽略 Java class 编译产物", gitignore.contains("*.class"));
+        assertTrue("必须忽略日志文件 *.log", gitignore.contains("*.log"));
         assertTrue("必须忽略 IDEA 工程配置目录", gitignore.contains(".idea/"));
         assertTrue("必须忽略 IDEA 模块文件", gitignore.contains("*.iml"));
-        assertTrue("必须忽略运行时上传文件目录", gitignore.contains("src/main/webapp/uploads/"));
+        assertTrue("必须忽略本地敏感配置 application-local.yml",
+                gitignore.contains("application-local.yml"));
+        assertTrue("必须忽略项目上传文件目录 docs/uploads/", gitignore.contains("docs/uploads/"));
     }
 
     @Test
@@ -32,23 +37,23 @@ public class RepositoryHygieneTest {
         assertTrue("README 必须说明 IDE 配置目录不提交", readme.contains(".idea/"));
         assertTrue("README 必须说明 Maven 构建产物不提交", readme.contains("target/"));
         assertTrue("README 必须说明 class 文件不提交", readme.contains("*.class"));
-        assertTrue("README 必须说明运行时上传文件不提交", readme.contains("src/main/webapp/uploads/"));
         assertTrue("README 必须说明项目 docs 上传目录不提交", readme.contains("docs/uploads/"));
     }
 
     @Test
-    public void localSensitiveFilesShouldBeIgnoredButTemplateShouldRemainVersionable() throws Exception {
-        assertTrue("真实数据库配置必须被 Git 忽略", isIgnored("backend/src/main/resources/db.properties"));
-        assertTrue("旧目录中的真实数据库配置也必须被 Git 忽略", isIgnored("src/main/resources/db.properties"));
-        assertTrue("数据库备份必须被 Git 忽略", isIgnored("database/backups/example.sql"));
+    public void localSensitiveFilesShouldBeIgnoredButSpringConfigShouldRemainVersionable() throws Exception {
+        assertTrue("本地敏感 Spring 配置必须被 Git 忽略",
+                isIgnored("backend/src/main/resources/application-local.yml"));
+        assertTrue("真实数据库配置必须被 Git 忽略",
+                isIgnored("backend/src/main/resources/db.properties"));
+        assertTrue("数据库备份必须被 Git 忽略",
+                isIgnored("database/backups/example.sql"));
         assertTrue("本机视觉验收记录必须被 Git 忽略", isIgnored("design-qa.md"));
         assertTrue("前端本地环境变量必须被 Git 忽略", isIgnored("frontend/.env.local"));
-        assertTrue("私有附件目录必须被 Git 忽略",
-                isIgnored("backend/src/main/webapp/WEB-INF/private-uploads/example.html"));
-        assertTrue("项目 docs 上传目录必须被 Git 忽略",
-                isIgnored("docs/uploads/example.jpg"));
-        assertFalse("脱敏后的数据库配置示例必须允许提交", isIgnored("backend/src/main/resources/db.properties.example"));
-        assertFalse("环境变量示例必须允许提交", isIgnored("frontend/.env.example"));
+        assertTrue("项目 docs 上传目录必须被 Git 忽略", isIgnored("docs/uploads/example.jpg"));
+        assertFalse("脱敏后的 Spring 主配置必须允许提交",
+                isIgnored("backend/src/main/resources/application.yml"));
+        assertFalse("database.sql 必须允许提交", isIgnored("database.sql"));
     }
 
     private boolean isIgnored(String repositoryPath) throws Exception {

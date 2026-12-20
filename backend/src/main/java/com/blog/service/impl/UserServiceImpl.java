@@ -92,8 +92,6 @@ public class UserServiceImpl implements UserService {
             return null; // 用户已被禁用
         }
 
-        upgradeLegacyPassword(user, password, storedPasswordHash);
-
         // 清空密码后返回
         user.setPassword(null);
         return user;
@@ -148,7 +146,7 @@ public class UserServiceImpl implements UserService {
             return "用户不存在";
         }
 
-        // 修改密码时仍允许旧账号使用原MD5密码，写入的新密码统一升级为BCrypt。
+        // 校验原密码后写入新的 BCrypt 哈希。
         if (!PasswordUtil.verify(oldPassword, user.getPassword())) {
             return "原密码错误";
         }
@@ -156,31 +154,6 @@ public class UserServiceImpl implements UserService {
         // 更新密码
         boolean success = userDao.updatePassword(userId, PasswordUtil.hash(newPassword));
         return success ? null : "修改密码失败";
-    }
-
-    private void upgradeLegacyPassword(User user, String password, String storedPasswordHash) {
-        if (!PasswordUtil.needsRehash(storedPasswordHash)) {
-            return;
-        }
-
-        try {
-            boolean upgraded = userDao.updatePassword(user.getId(), PasswordUtil.hash(password));
-            if (!upgraded) {
-                LOGGER.error(
-                        "[UserServiceImpl#upgradeLegacyPassword] 旧密码升级写回失败，userId={}，username={}",
-                        user.getId(),
-                        user.getUsername()
-                );
-            }
-        } catch (RuntimeException e) {
-            // 密码已经验证成功，迁移故障不应锁定用户；保留旧哈希以便下次登录重试。
-            LOGGER.error(
-                    "[UserServiceImpl#upgradeLegacyPassword] 旧密码升级异常，userId={}，username={}",
-                    user.getId(),
-                    user.getUsername(),
-                    e
-            );
-        }
     }
 
     @Override

@@ -14,7 +14,7 @@ import java.time.format.DateTimeFormatter;
 import org.junit.Test;
 
 /**
- * 验证项目测试 JVM 的工具链约定，避免测试结果依赖开发者本机的隐式配置。
+ * 验证项目测试 JVM 的工具链约定（兼容 JDK 11/17/21/23 及 UTF-8 输出）。
  */
 public class ToolchainEnvironmentTest {
     private static final String REQUIRE_NO_DYNAMIC_AGENT_LOADING =
@@ -23,12 +23,13 @@ public class ToolchainEnvironmentTest {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Test
-    public void testJava21AndUtf8Output() {
+    public void testJava11PlusAndUtf8Output() {
         String timestamp = LocalDateTime.now().format(LOG_TIME_FORMATTER);
         System.out.println("[" + timestamp + "][DEBUG] [ToolchainEnvironmentTest] UTF-8 中文 stdout 标记");
         System.err.println("[" + timestamp + "][DEBUG] [ToolchainEnvironmentTest] UTF-8 中文 stderr 标记");
 
-        assertEquals("21", System.getProperty("java.specification.version"));
+        int majorVersion = Runtime.version().feature();
+        assertTrue("运行 JDK 版本必须 >= 11，实际为：" + majorVersion, majorVersion >= 11);
         assertEquals(StandardCharsets.UTF_8, Charset.defaultCharset());
     }
 

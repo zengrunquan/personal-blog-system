@@ -30,6 +30,8 @@ logs/
 # 本地数据库备份包含真实用户数据，只用于迁移回滚，不进入版本库
 database/backups/
 **/src/main/resources/db.properties
+**/src/main/resources/application-local.yml
+**/src/main/resources/application-local.properties
 
 # 环境变量文件可能包含本机密钥；仅允许提交脱敏示例
 **/.env

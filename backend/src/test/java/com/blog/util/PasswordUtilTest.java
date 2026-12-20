@@ -18,11 +18,10 @@ public class PasswordUtilTest {
         assertTrue("BCrypt 哈希必须使用成本因子 12", firstHash.startsWith("$2a$12$"));
         assertTrue(PasswordUtil.verify("StrongPass123!", firstHash));
         assertTrue(PasswordUtil.verify("StrongPass123!", secondHash));
-        assertFalse(PasswordUtil.needsRehash(firstHash));
     }
 
     @Test
-    public void verifyShouldRejectWrongEmptyAndMalformedValues() {
+    public void verifyShouldRejectWrongEmptyMalformedAndLegacyMd5Values() {
         String passwordHash = PasswordUtil.hash("StrongPass123!");
 
         assertFalse(PasswordUtil.verify("WrongPass123!", passwordHash));
@@ -30,15 +29,8 @@ public class PasswordUtilTest {
         assertFalse(PasswordUtil.verify("", passwordHash));
         assertFalse(PasswordUtil.verify("StrongPass123!", null));
         assertFalse(PasswordUtil.verify("StrongPass123!", "invalid-password-hash"));
-    }
-
-    @Test
-    public void legacyMd5ShouldVerifyWithUtf8AndRequireRehash() {
-        String legacyHash = "0192023a7bbd73250516f069df18b500";
-
-        assertTrue(PasswordUtil.verify("admin123", legacyHash));
-        assertFalse(PasswordUtil.verify("wrong-password", legacyHash));
-        assertTrue(PasswordUtil.needsRehash(legacyHash));
+        assertFalse("不再允许无盐 MD5 哈希通过校验",
+                PasswordUtil.verify("admin123", "0192023a7bbd73250516f069df18b500"));
     }
 
     @Test

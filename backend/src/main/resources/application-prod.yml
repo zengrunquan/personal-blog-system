@@ -1,0 +1,10 @@
+# 生产/Docker 部署环境配置（所有凭据与白名单均通过环境变量注入）
+logging:
+  level:
+    root: info
+    com.blog: info
+    com.blog.mapper: warn
+
+springdoc:
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}

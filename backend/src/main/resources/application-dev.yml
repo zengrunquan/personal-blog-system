@@ -1,0 +1,10 @@
+# 开发环境配置（本地敏感覆盖请使用被 .gitignore 排除的 application-local.yml 或环境变量）
+logging:
+  level:
+    root: info
+    com.blog: debug
+    com.blog.mapper: debug
+
+spring:
+  config:
+    import: optional:classpath:application-local.yml
