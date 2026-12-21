@@ -1,11 +1,11 @@
 package com.blog.api.servlet;
 
 import com.blog.api.exception.ApiException;
-import com.blog.api.security.AuthenticatedSessionManager;
-import com.blog.api.security.CsrfTokenManager;
 import com.blog.api.security.CurrentPrincipal;
 import com.blog.api.support.DtoMapper;
 import com.blog.entity.User;
+import com.blog.security.JwtTokenProvider;
+import com.blog.service.TokenBlacklistService;
 import com.blog.service.UserService;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -13,19 +13,32 @@ import com.google.gson.JsonObject;
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
-import javax.servlet.http.HttpSession;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
+/**
+ * 认证接口过渡期 Servlet（阶段 5 迁移至 {@code AuthController} 后移除）。
+ */
 @WebServlet("/api/auth/*")
 public class AuthApiServlet extends BaseApiServlet {
 
     private final UserService userService;
+    private final JwtTokenProvider jwtTokenProvider;
+    private final TokenBlacklistService tokenBlacklistService;
 
-    AuthApiServlet(UserService userService) {
+    AuthApiServlet(
+            UserService userService,
+            JwtTokenProvider jwtTokenProvider,
+            TokenBlacklistService tokenBlacklistService
+    ) {
         this.userService = Objects.requireNonNull(userService, "userService 不能为空");
+        this.jwtTokenProvider = Objects.requireNonNull(jwtTokenProvider, "jwtTokenProvider 不能为空");
+        this.tokenBlacklistService = Objects.requireNonNull(
+                tokenBlacklistService, "tokenBlacklistService 不能为空"
+        );
     }
 
     @Override
@@ -64,25 +77,13 @@ public class AuthApiServlet extends BaseApiServlet {
     }
 
     private void getSession(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        HttpSession session = request.getSession(true);
-        User loginUser = CurrentPrincipal.belongsTo(request, session)
-                ? CurrentPrincipal.optional(request) : null;
-        String csrfToken;
-        try {
-            csrfToken = CsrfTokenManager.getOrCreate(session);
-        } catch (IllegalStateException e) {
-            // 核验后的旧会话若被并发撤销，响应身份与令牌都改用新匿名会话。
-            session = request.getSession(true);
-            loginUser = null;
-            csrfToken = CsrfTokenManager.getOrCreate(session);
-        }
+        User loginUser = CurrentPrincipal.optional(request);
         JsonObject data = new JsonObject();
         data.addProperty("authenticated", loginUser != null);
-        // 会话接口必须稳定返回 user 字段；使用 JsonNull 只保留这一处契约，不污染统一响应的联合类型。
+        // 会话接口必须稳定返回 user 字段；使用 JsonNull 保留显式 null 契约。
         data.add("user", loginUser != null
                 ? gson.toJsonTree(DtoMapper.toUserDto(loginUser))
                 : JsonNull.INSTANCE);
-        data.addProperty("csrfToken", csrfToken);
         writeSuccess(response, data);
     }
 
@@ -95,16 +96,23 @@ public class AuthApiServlet extends BaseApiServlet {
             throw new ApiException(HttpServletResponse.SC_UNAUTHORIZED,
                     "INVALID_CREDENTIALS", "用户名或密码错误，或账号已被禁用");
         }
-        HttpSession session = AuthenticatedSessionManager.start(request, user);
+        String token = jwtTokenProvider.generateToken(user);
         Map<String, Object> data = new LinkedHashMap<>();
+        data.put("token", token);
+        data.put("expiresIn", jwtTokenProvider.getExpireSeconds());
         data.put("user", DtoMapper.toUserDto(user));
-        data.put("csrfToken", CsrfTokenManager.getOrCreate(session));
         writeSuccess(response, data, "登录成功");
     }
 
     private void logout(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        HttpSession session = request.getSession(false);
-        if (session != null) session.invalidate();
+        String token = CurrentPrincipal.token(request);
+        if (token == null) {
+            token = jwtTokenProvider.resolveBearerToken(request);
+        }
+        if (token != null) {
+            Duration remainingTtl = jwtTokenProvider.getRemainingTtl(token);
+            tokenBlacklistService.blacklist(token, remainingTtl);
+        }
         writeSuccess(response, Map.of("authenticated", false), "已安全退出");
     }
 

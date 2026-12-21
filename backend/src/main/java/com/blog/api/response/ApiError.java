@@ -1,7 +1,13 @@
 package com.blog.api.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.Map;
 
+/**
+ * 统一失败响应中的错误详情结构。
+ */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public final class ApiError {
 
     private final String code;
