@@ -132,13 +132,6 @@
             <version>20240325.1</version>
         </dependency>
 
-        <!-- 过渡期依赖：供尚未迁移的旧 Servlet 编译通过，将于阶段 5 全面切换至 Jackson 后移除 -->
-        <dependency>
-            <groupId>com.google.code.gson</groupId>
-            <artifactId>gson</artifactId>
-            <version>2.10.1</version>
-        </dependency>
-
         <!-- SpringBoot Test（JUnit 5 + Mockito） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

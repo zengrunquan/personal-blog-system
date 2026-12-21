@@ -9,7 +9,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.multipart.MultipartFile;
 
-import javax.servlet.http.Part;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -58,18 +57,6 @@ public class LocalMediaFileStore implements MediaFileStore {
                 Files.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING);
             }
         });
-    }
-
-    @Override
-    @Deprecated
-    public StoredMedia store(Part part, MediaType type) throws IOException {
-        Objects.requireNonNull(part, "上传 Part 不能为空");
-        Objects.requireNonNull(type, "媒体类型不能为空");
-        String contentType = part.getContentType();
-        validatePolicy(type, contentType, part.getSize());
-
-        String originalName = UploadPolicy.safeOriginalName(part.getSubmittedFileName());
-        return writeAtomically(type, contentType, originalName, temporary -> part.write(temporary.toString()));
     }
 
     @Override

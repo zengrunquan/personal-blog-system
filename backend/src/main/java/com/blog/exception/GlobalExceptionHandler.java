@@ -1,6 +1,5 @@
 package com.blog.exception;
 
-import com.blog.api.exception.ApiException;
 import com.blog.api.response.ApiResponse;
 import com.blog.common.ErrorCode;
 import org.apache.ibatis.exceptions.PersistenceException;
@@ -18,6 +17,7 @@ import org.springframework.validation.BindException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
@@ -80,41 +81,6 @@ public class GlobalExceptionHandler {
         }
         return ResponseEntity.status(errorCode.getHttpStatus())
                 .body(ApiResponse.error(errorCode, ex.getMessage(), ex.getFieldErrors()));
-    }
-
-    /**
-     * 兼容处理过渡期仍由部分 Service 抛出的 {@link ApiException}（如 10.14 草稿评论 404/400）。
-     */
-    @ExceptionHandler(ApiException.class)
-    public ResponseEntity<ApiResponse<Void>> handleApiException(
-            ApiException ex,
-            HttpServletRequest request
-    ) {
-        HttpStatus status = HttpStatus.resolve(ex.getStatus());
-        if (status == null) {
-            status = HttpStatus.INTERNAL_SERVER_ERROR;
-        }
-        if (status.is5xxServerError()) {
-            LOGGER.error(
-                    "[GlobalExceptionHandler] 兼容业务异常，code={}，status={}，method={}，uri={}",
-                    ex.getCode(),
-                    status.value(),
-                    safeMethod(request),
-                    safeUri(request),
-                    ex
-            );
-        } else {
-            LOGGER.warn(
-                    "[GlobalExceptionHandler] 兼容业务拒绝，code={}，status={}，method={}，uri={}，message={}",
-                    ex.getCode(),
-                    status.value(),
-                    safeMethod(request),
-                    safeUri(request),
-                    ex.getMessage()
-            );
-        }
-        return ResponseEntity.status(status)
-                .body(ApiResponse.error(ex.getCode(), ex.getMessage(), ex.getFieldErrors()));
     }
 
     /**
@@ -275,6 +241,41 @@ public class GlobalExceptionHandler {
         );
         return ResponseEntity.status(ErrorCode.FILE_TOO_LARGE.getHttpStatus())
                 .body(ApiResponse.error(ErrorCode.FILE_TOO_LARGE));
+    }
+
+    /**
+     * 处理非 multipart 或损坏的上传请求异常。
+     */
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMultipartException(
+            MultipartException ex,
+            HttpServletRequest request
+    ) {
+        LOGGER.warn(
+                "[GlobalExceptionHandler] 文件上传请求格式异常，method={}，uri={}",
+                safeMethod(request),
+                safeUri(request)
+        );
+        return ResponseEntity.status(ErrorCode.VALIDATION_ERROR.getHttpStatus())
+                .body(ApiResponse.error(ErrorCode.VALIDATION_ERROR, "请使用 multipart/form-data 格式上传文件"));
+    }
+
+    /**
+     * 处理不支持的请求媒体类型（Content-Type）。
+     */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMediaTypeNotSupported(
+            HttpMediaTypeNotSupportedException ex,
+            HttpServletRequest request
+    ) {
+        LOGGER.warn(
+                "[GlobalExceptionHandler] 不支持的媒体类型，contentType={}，method={}，uri={}",
+                ex.getContentType(),
+                safeMethod(request),
+                safeUri(request)
+        );
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "不支持的请求内容类型"));
     }
 
     /**

@@ -5,22 +5,17 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.Part;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 
-import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
+/**
+ * 上传目录解析与附件路径安全边界测试。
+ */
 public class UploadStorageTest {
 
     @Rule
@@ -39,65 +34,17 @@ public class UploadStorageTest {
     }
 
     @Test
-    public void avatarShouldBeWrittenIntoImageDirectory() throws Exception {
+    public void attachmentPathResolutionShouldNormalizePrefixWithOrWithoutExplicitRoot() throws Exception {
         Path configured = temporaryFolder.getRoot().toPath().resolve("docs/uploads");
-        byte[] content = "avatar-content".getBytes(StandardCharsets.UTF_8);
-        Part part = writablePart("头像.jpg", "image/jpeg", content);
+        String urlFileName = "12345678-1234-1234-1234-123456789abc.pdf";
+        Path expected = configured.resolve("file").resolve("file_" + urlFileName).toAbsolutePath().normalize();
 
-        UploadStorage.UploadResult result = withStorageDirectory(
-                configured,
-                () -> UploadStorage.saveImage(part, "avatars", request())
-        );
-
-        Path storedFile = configured.resolve("image").resolve(result.storedName);
-        assertTrue(result.storedName.startsWith("avatar_"));
-        assertEquals(configured.resolve("image").toAbsolutePath().normalize(), storedFile.getParent());
-        assertArrayEquals(content, Files.readAllBytes(storedFile));
-        assertEquals(
-                "/app/uploads/avatars/" + result.storedName.substring("avatar_".length()),
-                result.url
-        );
-    }
-
-    @Test
-    public void attachmentShouldBeWrittenIntoFileDirectory() throws Exception {
-        Path configured = temporaryFolder.getRoot().toPath().resolve("docs/uploads");
-        byte[] content = "attachment-content".getBytes(StandardCharsets.UTF_8);
-        Part part = writablePart("说明.pdf", "application/pdf", content);
-
-        UploadStorage.UploadResult result = withStorageDirectory(
-                configured,
-                () -> UploadStorage.saveAttachment(part, request())
-        );
-
-        Path storedFile = configured.resolve("file").resolve(result.storedName);
-        assertTrue(result.storedName.startsWith("file_"));
-        assertEquals(configured.resolve("file").toAbsolutePath().normalize(), storedFile.getParent());
-        assertArrayEquals(content, Files.readAllBytes(storedFile));
-        String urlFileName = result.storedName.substring("file_".length());
-        assertEquals("/app/api/files/" + urlFileName + "/download", result.url);
-        assertEquals(storedFile, withStorageDirectory(
+        assertEquals(expected, UploadStorage.resolveAttachmentFile(configured, urlFileName));
+        assertEquals(expected, UploadStorage.resolveAttachmentFile(configured, "file_" + urlFileName));
+        assertEquals(expected, withStorageDirectory(
                 configured,
                 () -> UploadStorage.resolveAttachmentFile(urlFileName)
         ));
-    }
-
-    @Test
-    public void articleImageShouldUseImagePrefixOnlyOnPhysicalFile() throws Exception {
-        Path configured = temporaryFolder.getRoot().toPath().resolve("docs/uploads");
-        Part part = writablePart("正文.png", "image/png", "image".getBytes(StandardCharsets.UTF_8));
-
-        UploadStorage.UploadResult result = withStorageDirectory(
-                configured,
-                () -> UploadStorage.saveImage(part, "images", request())
-        );
-
-        assertTrue(result.storedName.startsWith("image_"));
-        assertTrue(Files.isRegularFile(configured.resolve("image").resolve(result.storedName)));
-        assertEquals(
-                "/app/uploads/images/" + result.storedName.substring("image_".length()),
-                result.url
-        );
     }
 
     @Test
@@ -147,38 +94,28 @@ public class UploadStorageTest {
         IllegalArgumentException controlCharacterError = assertThrows(
                 IllegalArgumentException.class,
                 () -> withStorageDirectory(
-                configured,
-                () -> UploadStorage.resolveAttachmentFile("safe.pdf\r\nX-Test")
-        ));
+                        configured,
+                        () -> UploadStorage.resolveAttachmentFile("safe.pdf\r\nX-Test")
+                )
+        );
         IllegalArgumentException quoteError = assertThrows(
                 IllegalArgumentException.class,
                 () -> withStorageDirectory(
-                configured,
-                () -> UploadStorage.resolveAttachmentFile("\"quoted.pdf\"")
-        ));
+                        configured,
+                        () -> UploadStorage.resolveAttachmentFile("\"quoted.pdf\"")
+                )
+        );
+        IllegalArgumentException traversalError = assertThrows(
+                IllegalArgumentException.class,
+                () -> UploadStorage.resolveAttachmentFile(configured, "../secret.pdf")
+        );
 
         assertTrue("控制字符必须由业务校验拒绝，不能依赖操作系统路径规则",
                 !(controlCharacterError instanceof InvalidPathException));
         assertTrue("引号必须由业务校验拒绝，不能依赖操作系统路径规则",
                 !(quoteError instanceof InvalidPathException));
-    }
-
-    private Part writablePart(String originalName, String contentType, byte[] content) throws Exception {
-        Part part = mock(Part.class);
-        when(part.getSubmittedFileName()).thenReturn(originalName);
-        when(part.getContentType()).thenReturn(contentType);
-        when(part.getSize()).thenReturn((long) content.length);
-        doAnswer(invocation -> {
-            Files.write(Path.of(invocation.getArgument(0, String.class)), content);
-            return null;
-        }).when(part).write(anyString());
-        return part;
-    }
-
-    private HttpServletRequest request() {
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getContextPath()).thenReturn("/app");
-        return request;
+        assertTrue("路径穿越必须由业务校验拒绝",
+                !(traversalError instanceof InvalidPathException));
     }
 
     private <T> T withStorageDirectory(Path directory, CheckedSupplier<T> action) throws Exception {

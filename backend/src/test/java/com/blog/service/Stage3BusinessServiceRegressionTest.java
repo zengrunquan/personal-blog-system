@@ -1,10 +1,10 @@
 package com.blog.service;
 
-import com.blog.api.exception.ApiException;
 import com.blog.entity.Article;
 import com.blog.entity.Category;
 import com.blog.entity.Comment;
 import com.blog.entity.User;
+import com.blog.exception.BusinessException;
 import com.blog.mapper.ArticleMapper;
 import com.blog.mapper.CategoryMapper;
 import com.blog.mapper.CommentMapper;
@@ -77,31 +77,31 @@ class Stage3BusinessServiceRegressionTest {
         when(articleMapper.selectById(999)).thenReturn(null);
 
         // 不存在文章 -> 404
-        ApiException missingEx = assertThrows(
-                ApiException.class,
+        BusinessException missingEx = assertThrows(
+                BusinessException.class,
                 () -> service.addComment("试探", 7, false, 999)
         );
         assertEquals(404, missingEx.getStatus());
 
         // 普通他人在他人草稿下评论 -> 与不存在完全一致的 404，防止探测存在性
-        ApiException otherDraftEx = assertThrows(
-                ApiException.class,
+        BusinessException otherDraftEx = assertThrows(
+                BusinessException.class,
                 () -> service.addComment("探测他人草稿", 7, false, 50)
         );
         assertEquals(404, otherDraftEx.getStatus());
         assertEquals(missingEx.getMessage(), otherDraftEx.getMessage());
 
         // 作者本人在自己草稿下评论 -> 400 禁止评论草稿
-        ApiException ownDraftEx = assertThrows(
-                ApiException.class,
+        BusinessException ownDraftEx = assertThrows(
+                BusinessException.class,
                 () -> service.addComment("自己评草稿", 99, false, 50)
         );
         assertEquals(400, ownDraftEx.getStatus());
         assertEquals("DRAFT_COMMENT_FORBIDDEN", ownDraftEx.getCode());
 
         // 管理员在他人草稿下评论 -> 400 禁止评论草稿
-        ApiException adminDraftEx = assertThrows(
-                ApiException.class,
+        BusinessException adminDraftEx = assertThrows(
+                BusinessException.class,
                 () -> service.addComment("管理员评草稿", 1, true, 50)
         );
         assertEquals(400, adminDraftEx.getStatus());

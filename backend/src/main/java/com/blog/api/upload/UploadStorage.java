@@ -1,15 +1,16 @@
 package com.blog.api.upload;
 
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.Part;
+import com.blog.media.storage.StorageRootResolver;
+import com.blog.util.UploadFileDownloadUtil;
+
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Locale;
-import java.util.UUID;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
-import com.blog.media.storage.StorageRootResolver;
-
+/**
+ * 上传目录解析、附件安全路径定位与上传结果元数据结构。
+ */
 public final class UploadStorage {
 
     public static final String STORAGE_DIRECTORY_PROPERTY =
@@ -21,53 +22,11 @@ public final class UploadStorage {
     }
 
     /**
-     * @deprecated 兼容旧调用方；新上传必须经过 MediaUploadService，才能登记媒体元数据并参与回收。
+     * 解析并确保上传根目录及其 {@code image}/{@code file} 子目录存在且可写。
+     *
+     * @return 上传根目录路径
+     * @throws IOException 目录不可用或无权限
      */
-    @Deprecated
-    public static UploadResult saveImage(
-            Part part,
-            String subDirectory,
-            HttpServletRequest request
-    ) throws IOException {
-        UploadPolicy.validateImage(part.getContentType(), part.getSize());
-        String urlFileName = UUID.randomUUID() + UploadPolicy.imageExtension(part.getContentType());
-        String fileName = imagePrefix(subDirectory) + urlFileName;
-        Path directory = storageDirectory().resolve("image");
-        part.write(directory.resolve(fileName).toString());
-        return new UploadResult(
-                fileName,
-                UploadPolicy.safeOriginalName(part.getSubmittedFileName()),
-                request.getContextPath() + "/uploads/" + subDirectory + "/" + urlFileName,
-                part.getContentType(),
-                part.getSize()
-        );
-    }
-
-    /**
-     * @deprecated 兼容旧调用方；新上传必须经过 MediaUploadService，才能登记媒体元数据并参与回收。
-     */
-    @Deprecated
-    public static UploadResult saveAttachment(
-            Part part,
-            HttpServletRequest request
-    ) throws IOException {
-        UploadPolicy.validateAttachment(part.getSize());
-        String original = UploadPolicy.safeOriginalName(part.getSubmittedFileName());
-        String extension = extensionOf(original);
-        String urlFileName = UUID.randomUUID() + extension;
-        String fileName = "file_" + urlFileName;
-        // 附件独立存放，同时保留物理前缀以兼容现有 URL 到磁盘文件的映射规则。
-        Path directory = storageDirectory().resolve("file");
-        part.write(directory.resolve(fileName).toString());
-        return new UploadResult(
-                fileName,
-                original,
-                request.getContextPath() + "/api/files/" + urlFileName + "/download",
-                part.getContentType(),
-                part.getSize()
-        );
-    }
-
     public static Path storageDirectory() throws IOException {
         return StorageRootResolver.ensureWritableStorageDirectories(
                 StorageRootResolver.resolve()
@@ -78,32 +37,46 @@ public final class UploadStorage {
         return StorageRootResolver.resolveDefaultStorageDirectory(startingDirectory);
     }
 
+    /**
+     * 基于当前环境解析的存储根目录，安全定位受管附件物理文件路径。
+     *
+     * @param urlFileName URL 中的附件文件名（支持无前缀规范名与历史 {@code file_} 前缀兼容名）
+     * @return 校验后的绝对物理文件路径
+     * @throws IOException 存储根目录不可用
+     */
     public static Path resolveAttachmentFile(String urlFileName) throws IOException {
-        if (urlFileName == null || !SAFE_URL_FILE_NAME.matcher(urlFileName).matches()) {
-            throw new IllegalArgumentException("非法附件 URL 文件名");
-        }
+        validateUrlFileName(urlFileName);
+        return resolveAttachmentFile(storageDirectory(), urlFileName);
+    }
+
+    /**
+     * 基于显式传入的存储根目录，安全定位受管附件物理文件路径（不产生写目录副作用）。
+     *
+     * @param storageRoot 媒体存储根目录
+     * @param urlFileName URL 中的附件文件名
+     * @return 校验后的绝对物理文件路径
+     */
+    public static Path resolveAttachmentFile(Path storageRoot, String urlFileName) {
+        Objects.requireNonNull(storageRoot, "存储根目录不能为空");
+        validateUrlFileName(urlFileName);
         String storedName = urlFileName.startsWith("file_")
                 ? urlFileName
                 : "file_" + urlFileName;
-        return com.blog.util.UploadFileDownloadUtil.resolveDownloadPath(
-                storageDirectory().resolve("file"),
+        return UploadFileDownloadUtil.resolveDownloadPath(
+                storageRoot.toAbsolutePath().normalize().resolve("file"),
                 storedName
         );
     }
 
-    private static String imagePrefix(String subDirectory) {
-        if ("avatars".equals(subDirectory)) return "avatar_";
-        if ("images".equals(subDirectory)) return "image_";
-        throw new IllegalArgumentException("不支持的图片存储类型");
+    private static void validateUrlFileName(String urlFileName) {
+        if (urlFileName == null || !SAFE_URL_FILE_NAME.matcher(urlFileName).matches()) {
+            throw new IllegalArgumentException("非法附件 URL 文件名");
+        }
     }
 
-    private static String extensionOf(String name) {
-        int index = name.lastIndexOf('.');
-        if (index < 0 || index == name.length() - 1) return "";
-        String extension = name.substring(index).toLowerCase(Locale.ROOT);
-        return extension.length() <= 12 && extension.matches("\\.[a-z0-9]+") ? extension : "";
-    }
-
+    /**
+     * 媒体上传结果元数据。
+     */
     public static final class UploadResult {
         public final String storedName;
         public final String originalName;

@@ -4,7 +4,6 @@ import com.blog.api.upload.UploadStorage;
 import com.blog.media.model.MediaType;
 import org.springframework.web.multipart.MultipartFile;
 
-import javax.servlet.http.Part;
 import java.io.IOException;
 import java.util.List;
 
@@ -66,31 +65,6 @@ public interface MediaUploadService {
      */
     UploadStorage.UploadResult replaceAvatar(
             MultipartFile file,
-            Integer userId,
-            String contextPath
-    ) throws IOException;
-
-    /**
-     * 过渡期兼容旧 Servlet {@link Part} 上传，将于阶段 5 迁移全部 Controller 后移除。
-     *
-     * @deprecated 请使用 {@link #upload(MultipartFile, MediaType, Integer, String)}
-     */
-    @Deprecated
-    UploadStorage.UploadResult upload(
-            Part part,
-            MediaType type,
-            Integer userId,
-            String contextPath
-    ) throws IOException;
-
-    /**
-     * 过渡期兼容旧 Servlet {@link Part} 头像替换，将于阶段 5 迁移全部 Controller 后移除。
-     *
-     * @deprecated 请使用 {@link #replaceAvatar(MultipartFile, Integer, String)}
-     */
-    @Deprecated
-    UploadStorage.UploadResult replaceAvatar(
-            Part part,
             Integer userId,
             String contextPath
     ) throws IOException;

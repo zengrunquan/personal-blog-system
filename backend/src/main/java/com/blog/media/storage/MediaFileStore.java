@@ -5,7 +5,6 @@ import com.blog.media.model.MediaType;
 import com.blog.media.model.StoredMedia;
 import org.springframework.web.multipart.MultipartFile;
 
-import javax.servlet.http.Part;
 import java.io.IOException;
 import java.nio.file.Path;
 
@@ -25,20 +24,6 @@ public interface MediaFileStore {
      * @throws IOException 文件写入失败
      */
     StoredMedia store(MultipartFile file, MediaType type) throws IOException;
-
-    /**
-     * 过渡期兼容旧 Servlet {@link Part} 上传；阶段 5 迁移全部 Controller 后移除。
-     *
-     * @param part Servlet 上传分片
-     * @param type 媒体类型
-     * @return 已落盘文件描述信息
-     * @throws IOException 文件写入失败
-     * @deprecated 请使用 {@link #store(MultipartFile, MediaType)}
-     */
-    @Deprecated
-    default StoredMedia store(Part part, MediaType type) throws IOException {
-        throw new UnsupportedOperationException("当前存储实现仅支持 MultipartFile 上传");
-    }
 
     /**
      * 解析受管媒体资产对应的绝对物理路径，拒绝路径穿越与非法前缀。

@@ -1,8 +1,9 @@
 package com.blog.service.impl;
 
-import com.blog.api.exception.ApiException;
+import com.blog.common.ErrorCode;
 import com.blog.entity.Article;
 import com.blog.entity.Comment;
+import com.blog.exception.BusinessException;
 import com.blog.mapper.ArticleMapper;
 import com.blog.mapper.CommentMapper;
 import com.blog.service.CommentService;
@@ -11,7 +12,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.servlet.http.HttpServletResponse;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -44,24 +44,20 @@ public class CommentServiceImpl implements CommentService {
             return "用户未登录";
         }
         if (articleId == null || articleId <= 0) {
-            throw new ApiException(HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND", "文章不存在");
+            throw BusinessException.notFound("文章不存在");
         }
 
         // 先核验目标文章存在性与可见性，确保未授权用户对他人草稿与不存在 ID 收到完全一致的 404（修复 10.14）。
         Article article = articleMapper.selectById(articleId);
         if (article == null) {
-            throw new ApiException(HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND", "文章不存在");
+            throw BusinessException.notFound("文章不存在");
         }
         if (!Integer.valueOf(1).equals(article.getStatus())) {
             boolean canSeeDraft = isAdmin || Objects.equals(userId, article.getUserId());
             if (!canSeeDraft) {
-                throw new ApiException(HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND", "文章不存在");
+                throw BusinessException.notFound("文章不存在");
             }
-            throw new ApiException(
-                    HttpServletResponse.SC_BAD_REQUEST,
-                    "DRAFT_COMMENT_FORBIDDEN",
-                    "草稿文章禁止发表评论"
-            );
+            throw new BusinessException(ErrorCode.DRAFT_COMMENT_FORBIDDEN);
         }
 
         if (content == null || content.trim().isEmpty()) {

@@ -50,6 +50,7 @@ class Stage3SpringContextWiringTest {
                      new AnnotationConfigApplicationContext(Stage3WiringTestConfig.class)) {
             assertNotNull(context.getBean(UserService.class));
             assertNotNull(context.getBean(ArticleService.class));
+            assertNotNull(context.getBean(ArticleExportService.class));
             assertNotNull(context.getBean(CategoryService.class));
             assertNotNull(context.getBean(CommentService.class));
             assertNotNull(context.getBean(CacheService.class));

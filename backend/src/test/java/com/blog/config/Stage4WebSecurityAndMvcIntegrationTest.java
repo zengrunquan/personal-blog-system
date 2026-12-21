@@ -1,6 +1,5 @@
 package com.blog.config;
 
-import com.blog.api.exception.ApiException;
 import com.blog.api.response.ApiResponse;
 import com.blog.api.security.CurrentPrincipal;
 import com.blog.common.ErrorCode;
@@ -277,12 +276,12 @@ class Stage4WebSecurityAndMvcIntegrationTest {
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.error.fieldErrors.keyword").exists());
 
-        // 8. BusinessException & 兼容 ApiException (10.14)
+        // 8. BusinessException（含 10.14 草稿评论拒绝）
         mockMvc.perform(get("/api/probe/business-forbidden"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
 
-        mockMvc.perform(get("/api/probe/legacy-api-exception"))
+        mockMvc.perform(get("/api/probe/draft-comment-forbidden"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("DRAFT_COMMENT_FORBIDDEN"));
 
@@ -351,6 +350,8 @@ class Stage4WebSecurityAndMvcIntegrationTest {
                 "SessionIdentity.java")));
         assertFalse(Files.exists(Paths.get("src", "main", "java", "com", "blog", "filter",
                 "EncodingFilter.java")));
+        assertFalse(Files.exists(Paths.get("src", "main", "java", "com", "blog", "api", "exception",
+                "ApiException.java")));
     }
 
     private static User activeUser(int id, String username, String nickname, int role, Long authVersion) {
@@ -479,9 +480,9 @@ class Stage4WebSecurityAndMvcIntegrationTest {
             throw BusinessException.forbidden("只能操作自己的文章");
         }
 
-        @GetMapping("/api/probe/legacy-api-exception")
-        public ApiResponse<Void> legacyApiException() {
-            throw new ApiException(400, "DRAFT_COMMENT_FORBIDDEN", "草稿文章禁止发表评论");
+        @GetMapping("/api/probe/draft-comment-forbidden")
+        public ApiResponse<Void> draftCommentForbidden() {
+            throw new BusinessException(ErrorCode.DRAFT_COMMENT_FORBIDDEN);
         }
 
         @GetMapping("/api/probe/file-too-large")

@@ -13,7 +13,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-import javax.servlet.http.Part;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
@@ -141,32 +140,6 @@ public class MediaUploadServiceImpl implements MediaUploadService {
     ) throws IOException {
         validateUserId(userId);
         StoredMedia stored = fileStore.store(file, MediaType.AVATAR);
-        return persistAvatarAndBuildResult(stored, userId, contextPath);
-    }
-
-    @Override
-    @Deprecated
-    public UploadStorage.UploadResult upload(
-            Part part,
-            MediaType type,
-            Integer userId,
-            String contextPath
-    ) throws IOException {
-        validateGeneralMediaType(type);
-        validateUserId(userId);
-        StoredMedia stored = fileStore.store(part, type);
-        return persistTempAndBuildResult(stored, userId, contextPath);
-    }
-
-    @Override
-    @Deprecated
-    public UploadStorage.UploadResult replaceAvatar(
-            Part part,
-            Integer userId,
-            String contextPath
-    ) throws IOException {
-        validateUserId(userId);
-        StoredMedia stored = fileStore.store(part, MediaType.AVATAR);
         return persistAvatarAndBuildResult(stored, userId, contextPath);
     }
 

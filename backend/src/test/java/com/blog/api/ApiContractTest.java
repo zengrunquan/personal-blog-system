@@ -1,37 +1,33 @@
 package com.blog.api;
 
-import com.blog.api.dto.UserDto;
 import com.blog.api.response.ApiResponse;
 import com.blog.api.response.PageResult;
-import com.blog.api.servlet.BaseApiServlet;
-import com.blog.api.support.DtoMapper;
+import com.blog.common.ErrorCode;
 import com.blog.entity.User;
-import com.google.gson.Gson;
-import com.google.gson.JsonNull;
-import com.google.gson.JsonObject;
+import com.blog.vo.SessionVo;
+import com.blog.vo.UserVo;
+import com.blog.vo.VoMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
 
-import javax.servlet.http.HttpServletResponse;
-import java.io.IOException;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
+/**
+ * 统一响应信封、脱敏 VO 与匿名会话显式 null 契约单元测试（基于 Jackson）。
+ */
 public class ApiContractTest {
 
-    private final Gson gson = new Gson();
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
-    public void successResponseShouldFollowStableEnvelope() {
+    public void successResponseShouldFollowStableEnvelope() throws Exception {
         ApiResponse<String> response = ApiResponse.success("ok", "完成");
 
-        String json = gson.toJson(response);
+        String json = objectMapper.writeValueAsString(response);
 
         assertTrue(json.contains("\"success\":true"));
         assertTrue(json.contains("\"data\":\"ok\""));
@@ -39,14 +35,14 @@ public class ApiContractTest {
     }
 
     @Test
-    public void errorResponseShouldExposeCodeAndFieldErrors() {
+    public void errorResponseShouldExposeCodeAndFieldErrors() throws Exception {
         ApiResponse<Void> response = ApiResponse.error(
-                "VALIDATION_ERROR",
+                ErrorCode.VALIDATION_ERROR,
                 "参数校验失败",
                 Collections.singletonMap("title", "标题不能为空")
         );
 
-        String json = gson.toJson(response);
+        String json = objectMapper.writeValueAsString(response);
 
         assertTrue(json.contains("\"success\":false"));
         assertTrue(json.contains("\"code\":\"VALIDATION_ERROR\""));
@@ -54,32 +50,34 @@ public class ApiContractTest {
     }
 
     @Test
-    public void userDtoShouldNeverContainPasswordHash() {
+    public void userVoShouldNeverContainPasswordHashOrAuthVersion() throws Exception {
         User user = new User();
         user.setId(7);
         user.setUsername("writer");
         user.setPassword("$2a$10$sensitive-hash");
+        user.setAuthVersion(9L);
         user.setNickname("写作者");
         user.setRole(0);
 
-        UserDto dto = DtoMapper.toUserDto(user);
-        String json = gson.toJson(dto);
+        UserVo vo = VoMapper.toUserVo(user);
+        String json = objectMapper.writeValueAsString(vo);
 
-        assertEquals(Integer.valueOf(7), dto.getId());
+        assertEquals(Integer.valueOf(7), vo.getId());
         assertFalse(json.toLowerCase().contains("password"));
         assertFalse(json.contains("sensitive-hash"));
+        assertFalse(json.contains("authVersion"));
     }
 
     @Test
-    public void userDtoShouldExposeProfileBiography() throws Exception {
+    public void userVoShouldExposeProfileBiography() {
         User user = new User();
         user.setId(7);
         user.setUsername("writer");
         user.setBio("写代码，也认真记录生活。");
 
-        UserDto dto = DtoMapper.toUserDto(user);
+        UserVo vo = VoMapper.toUserVo(user);
 
-        assertEquals("写代码，也认真记录生活。", dto.getBio());
+        assertEquals("写代码，也认真记录生活。", vo.getBio());
     }
 
     @Test
@@ -91,24 +89,12 @@ public class ApiContractTest {
     }
 
     @Test
-    public void anonymousSessionShouldKeepExplicitNullUserField() throws IOException {
-        JsonObject data = new JsonObject();
-        data.addProperty("authenticated", false);
-        data.add("user", JsonNull.INSTANCE);
-        HttpServletResponse response = mock(HttpServletResponse.class);
-        StringWriter output = new StringWriter();
-        when(response.getWriter()).thenReturn(new PrintWriter(output));
+    public void anonymousSessionShouldKeepExplicitNullUserField() throws Exception {
+        ApiResponse<SessionVo> response = ApiResponse.success(new SessionVo(false, null));
 
-        new TestApiServlet().write(response, data);
-        String json = output.toString();
+        String json = objectMapper.writeValueAsString(response);
 
+        assertTrue(json, json.contains("\"authenticated\":false"));
         assertTrue(json, json.contains("\"user\":null"));
     }
-
-    private static final class TestApiServlet extends BaseApiServlet {
-        private void write(HttpServletResponse response, Object data) throws IOException {
-            writeSuccess(response, data);
-        }
-    }
-
 }
