@@ -1,0 +1,284 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.blog.mapper.MediaMapper">
+
+    <!-- 媒体资产表结果映射 -->
+    <resultMap id="MediaAssetResultMap" type="com.blog.media.model.MediaAsset">
+        <id property="id" column="id"/>
+        <result property="mediaType" column="media_type"/>
+        <result property="storageName" column="storage_name"/>
+        <result property="urlFileName" column="url_file_name"/>
+        <result property="originalName" column="original_name"/>
+        <result property="contentType" column="content_type"/>
+        <result property="sizeBytes" column="size_bytes"/>
+        <result property="sha256" column="sha256"/>
+        <result property="uploadedBy" column="uploaded_by"/>
+        <result property="status" column="status"/>
+        <result property="deleteAfter" column="delete_after"/>
+        <result property="claimToken" column="claim_token"/>
+        <result property="claimedAt" column="claimed_at"/>
+        <result property="deleteAttempts" column="delete_attempts"/>
+        <result property="lastError" column="last_error"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateTime" column="update_time"/>
+    </resultMap>
+
+    <!-- 媒体业务引用表结果映射 -->
+    <resultMap id="MediaReferenceResultMap" type="com.blog.media.model.MediaReference">
+        <id property="id" column="id"/>
+        <result property="mediaId" column="media_id"/>
+        <result property="referenceType" column="reference_type"/>
+        <result property="userId" column="user_id"/>
+        <result property="articleId" column="article_id"/>
+        <result property="createTime" column="create_time"/>
+    </resultMap>
+
+    <sql id="MediaAssetColumnList">
+        id, media_type, storage_name, url_file_name, original_name, content_type,
+        size_bytes, sha256, uploaded_by, status, delete_after, claim_token,
+        claimed_at, delete_attempts, last_error, create_time, update_time
+    </sql>
+
+    <!-- 插入媒体资产记录并回填自增主键 -->
+    <insert id="insertAsset" parameterType="com.blog.media.model.MediaAsset" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO media_asset (
+            media_type, storage_name, url_file_name, original_name, content_type,
+            size_bytes, sha256, uploaded_by, status, delete_after, claim_token,
+            claimed_at, delete_attempts, last_error
+        ) VALUES (
+            #{mediaType},
+            #{storageName},
+            #{urlFileName},
+            #{originalName},
+            #{contentType,jdbcType=VARCHAR},
+            #{sizeBytes,jdbcType=BIGINT},
+            #{sha256,jdbcType=VARCHAR},
+            #{uploadedBy,jdbcType=INTEGER},
+            #{status},
+            #{deleteAfter,jdbcType=TIMESTAMP},
+            #{claimToken,jdbcType=VARCHAR},
+            #{claimedAt,jdbcType=TIMESTAMP},
+            #{deleteAttempts},
+            #{lastError,jdbcType=VARCHAR}
+        )
+    </insert>
+
+    <!-- 按主键非加锁查询媒体资产 -->
+    <select id="selectById" resultMap="MediaAssetResultMap">
+        SELECT <include refid="MediaAssetColumnList"/>
+        FROM media_asset
+        WHERE id = #{id}
+    </select>
+
+    <!-- 按主键加行锁查询媒体资产（用于事务内校验可引用状态） -->
+    <select id="selectByIdForUpdate" resultMap="MediaAssetResultMap">
+        SELECT <include refid="MediaAssetColumnList"/>
+        FROM media_asset
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <!-- 查询附件原始文件名（非加锁读，仅用于下载响应头） -->
+    <select id="selectOriginalName" resultType="string">
+        SELECT original_name
+        FROM media_asset
+        WHERE media_type = #{mediaType}
+          AND url_file_name = #{urlFileName}
+    </select>
+
+    <!-- 按站内媒体键批量加行锁查询（按主键升序加锁减少并发死锁概率） -->
+    <select id="selectByKeysForUpdate" resultMap="MediaAssetResultMap">
+        SELECT <include refid="MediaAssetColumnList"/>
+        FROM media_asset
+        <where>
+            <choose>
+                <when test="keys != null and keys.size() > 0">
+                    <foreach collection="keys" item="key" separator=" OR ">
+                        (media_type = #{key.mediaType} AND url_file_name = #{key.urlFileName})
+                    </foreach>
+                </when>
+                <otherwise>
+                    1 = 0
+                </otherwise>
+            </choose>
+        </where>
+        ORDER BY id ASC
+        FOR UPDATE
+    </select>
+
+    <!-- 删除用户原有头像媒体引用 -->
+    <delete id="deleteAvatarReferencesByUserId">
+        DELETE FROM media_reference
+        WHERE reference_type = 'USER_AVATAR'
+          AND user_id = #{userId}
+    </delete>
+
+    <!-- 删除文章原有正文与封面媒体引用 -->
+    <delete id="deleteArticleReferencesByArticleId">
+        DELETE FROM media_reference
+        WHERE article_id = #{articleId}
+          AND reference_type IN ('ARTICLE_CONTENT', 'ARTICLE_COVER')
+    </delete>
+
+    <!-- 插入单条媒体业务引用 -->
+    <insert id="insertReference" parameterType="com.blog.media.model.MediaReference" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO media_reference (media_id, reference_type, user_id, article_id)
+        VALUES (
+            #{mediaId},
+            #{referenceType},
+            #{userId,jdbcType=INTEGER},
+            #{articleId,jdbcType=INTEGER}
+        )
+    </insert>
+
+    <!-- 批量插入媒体业务引用（调用方保证列表非空） -->
+    <insert id="batchInsertReferences">
+        INSERT INTO media_reference (media_id, reference_type, user_id, article_id)
+        VALUES
+        <foreach collection="references" item="ref" separator=",">
+            (
+                #{ref.mediaId},
+                #{ref.referenceType},
+                #{ref.userId,jdbcType=INTEGER},
+                #{ref.articleId,jdbcType=INTEGER}
+            )
+        </foreach>
+    </insert>
+
+    <!-- 统计指定媒体资产当前的业务引用数 -->
+    <select id="countReferencesByMediaId" resultType="int">
+        SELECT COUNT(*)
+        FROM media_reference
+        WHERE media_id = #{mediaId}
+    </select>
+
+    <!-- 激活允许重新引用的资产（修复 10.13）：仅允许 TEMP 与 DELETE_PENDING 转为 ACTIVE，永久禁止 DELETING/DELETE_FAILED/DELETED 激活 -->
+    <update id="activateAssetIfAllowed">
+        UPDATE media_asset
+        SET status = 'ACTIVE',
+            delete_after = NULL,
+            claim_token = NULL,
+            claimed_at = NULL,
+            last_error = NULL
+        WHERE id = #{id}
+          AND status IN ('TEMP', 'DELETE_PENDING')
+    </update>
+
+    <!-- 将无引用的 ACTIVE 资产标记为 DELETE_PENDING 并进入延迟缓冲期 -->
+    <update id="markUnreferencedAssets">
+        UPDATE media_asset a
+        SET a.status = 'DELETE_PENDING',
+            a.delete_after = #{deleteAfter,jdbcType=TIMESTAMP},
+            a.claim_token = NULL,
+            a.claimed_at = NULL
+        WHERE a.status = 'ACTIVE'
+          AND NOT EXISTS (
+              SELECT 1 FROM media_reference r WHERE r.media_id = a.id
+          )
+    </update>
+
+    <!-- 兼容 MySQL 8 与 MariaDB 10.4：使用 LIMIT 1 FOR UPDATE 锁定下一条到期且无引用的待清理资产 -->
+    <select id="selectNextDueAssetForUpdate" resultMap="MediaAssetResultMap">
+        SELECT <include refid="MediaAssetColumnList"/>
+        FROM media_asset
+        WHERE status IN ('TEMP', 'DELETE_PENDING', 'DELETE_FAILED')
+          AND delete_after IS NOT NULL
+          AND delete_after &lt;= #{now,jdbcType=TIMESTAMP}
+          AND NOT EXISTS (
+              SELECT 1 FROM media_reference r WHERE r.media_id = media_asset.id
+          )
+        ORDER BY delete_after ASC, id ASC
+        LIMIT 1
+        FOR UPDATE
+    </select>
+
+    <!-- 原子认领已锁定资产并递增删除尝试次数 -->
+    <update id="claimAsset">
+        UPDATE media_asset
+        SET status = 'DELETING',
+            claim_token = #{claimToken},
+            claimed_at = #{claimedAt,jdbcType=TIMESTAMP},
+            delete_attempts = delete_attempts + 1
+        WHERE id = #{id}
+          AND status IN ('TEMP', 'DELETE_PENDING', 'DELETE_FAILED')
+          AND NOT EXISTS (
+              SELECT 1 FROM media_reference r WHERE r.media_id = media_asset.id
+          )
+    </update>
+
+    <!-- 物理文件删除成功后按认领令牌推进至 DELETED 终态 -->
+    <update id="markDeleted">
+        UPDATE media_asset
+        SET status = 'DELETED',
+            delete_after = NULL,
+            claim_token = NULL,
+            claimed_at = NULL,
+            last_error = NULL
+        WHERE id = #{id}
+          AND status = 'DELETING'
+          AND claim_token = #{claimToken}
+    </update>
+
+    <!-- 物理文件删除失败后按认领令牌回写 DELETE_FAILED 与退避重试时间 -->
+    <update id="markDeleteFailed">
+        UPDATE media_asset
+        SET status = 'DELETE_FAILED',
+            delete_after = #{retryAt,jdbcType=TIMESTAMP},
+            claim_token = NULL,
+            claimed_at = NULL,
+            last_error = #{lastError,jdbcType=VARCHAR}
+        WHERE id = #{id}
+          AND status = 'DELETING'
+          AND claim_token = #{claimToken}
+    </update>
+
+    <!-- 恢复超时认领（修复 10.13）：直接转为不可重新引用的 DELETE_FAILED 隔离状态，杜绝旧清理线程苏醒后误删已重新引用文件 -->
+    <update id="recoverStaleClaims">
+        UPDATE media_asset
+        SET status = 'DELETE_FAILED',
+            delete_after = #{retryAt,jdbcType=TIMESTAMP},
+            claim_token = NULL,
+            claimed_at = NULL,
+            last_error = COALESCE(last_error, '清理认领超时，已转入删除隔离重试状态')
+        WHERE status = 'DELETING'
+          AND claimed_at &lt; #{staleBefore,jdbcType=TIMESTAMP}
+    </update>
+
+    <!-- 回填协调已存在资产元数据与状态，带预期状态并发保护且禁止覆盖删除隔离/终态记录 -->
+    <update id="reconcileBackfillAsset">
+        UPDATE media_asset
+        SET original_name =
+            <choose>
+                <when test="fillOnlyMissing">COALESCE(original_name, #{asset.originalName,jdbcType=VARCHAR})</when>
+                <otherwise>#{asset.originalName,jdbcType=VARCHAR}</otherwise>
+            </choose>,
+            content_type =
+            <choose>
+                <when test="fillOnlyMissing">COALESCE(content_type, #{asset.contentType,jdbcType=VARCHAR})</when>
+                <otherwise>#{asset.contentType,jdbcType=VARCHAR}</otherwise>
+            </choose>,
+            size_bytes =
+            <choose>
+                <when test="fillOnlyMissing">COALESCE(size_bytes, #{asset.sizeBytes,jdbcType=BIGINT})</when>
+                <otherwise>#{asset.sizeBytes,jdbcType=BIGINT}</otherwise>
+            </choose>,
+            sha256 =
+            <choose>
+                <when test="fillOnlyMissing">COALESCE(sha256, #{asset.sha256,jdbcType=VARCHAR})</when>
+                <otherwise>#{asset.sha256,jdbcType=VARCHAR}</otherwise>
+            </choose>,
+            status = #{asset.status}
+            <if test="asset.status != null and asset.status.name() == 'ACTIVE'">
+                , delete_after = NULL
+                , claim_token = NULL
+                , claimed_at = NULL
+                , last_error = NULL
+            </if>
+        WHERE id = #{asset.id}
+          AND status = #{expectedStatus}
+          AND status NOT IN ('DELETING', 'DELETE_FAILED', 'DELETED')
+    </update>
+
+</mapper>

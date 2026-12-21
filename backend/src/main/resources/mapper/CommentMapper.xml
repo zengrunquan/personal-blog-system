@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.blog.mapper.CommentMapper">
+
+    <!-- 评论多表关联结果映射（评论 + 评论用户） -->
+    <resultMap id="CommentResultMap" type="com.blog.entity.Comment">
+        <id property="id" column="id"/>
+        <result property="content" column="content"/>
+        <result property="userId" column="user_id"/>
+        <result property="articleId" column="article_id"/>
+        <result property="createTime" column="create_time"/>
+        <result property="username" column="username"/>
+        <result property="userNickname" column="user_nickname"/>
+        <result property="userAvatar" column="user_avatar"/>
+    </resultMap>
+
+    <sql id="CommentWithUserSelect">
+        SELECT cm.id, cm.content, cm.user_id, cm.article_id, cm.create_time,
+               u.username,
+               u.nickname AS user_nickname,
+               u.avatar AS user_avatar
+        FROM comment cm
+        LEFT JOIN `user` u ON cm.user_id = u.id
+    </sql>
+
+    <!-- 新增评论并回填自增主键 -->
+    <insert id="insert" parameterType="com.blog.entity.Comment" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO comment (content, user_id, article_id)
+        VALUES (#{content}, #{userId}, #{articleId})
+    </insert>
+
+    <!-- 按主键查询评论详情 -->
+    <select id="selectById" resultMap="CommentResultMap">
+        <include refid="CommentWithUserSelect"/>
+        WHERE cm.id = #{id}
+    </select>
+
+    <!-- 查询指定文章下的评论列表（按发表时间正序） -->
+    <select id="selectByArticleId" resultMap="CommentResultMap">
+        <include refid="CommentWithUserSelect"/>
+        WHERE cm.article_id = #{articleId}
+        ORDER BY cm.create_time ASC, cm.id ASC
+    </select>
+
+    <!-- 查询指定用户发表的评论列表（按发表时间倒序） -->
+    <select id="selectByUserId" resultMap="CommentResultMap">
+        <include refid="CommentWithUserSelect"/>
+        WHERE cm.user_id = #{userId}
+        ORDER BY cm.create_time DESC, cm.id DESC
+    </select>
+
+    <!-- 统计文章评论数 -->
+    <select id="countByArticleId" resultType="int">
+        SELECT COUNT(*)
+        FROM comment
+        WHERE article_id = #{articleId}
+    </select>
+
+    <!-- 删除单条评论 -->
+    <delete id="deleteById">
+        DELETE FROM comment
+        WHERE id = #{id}
+    </delete>
+
+    <!-- 删除指定文章的全部评论 -->
+    <delete id="deleteByArticleId">
+        DELETE FROM comment
+        WHERE article_id = #{articleId}
+    </delete>
+
+    <!-- 批量删除多篇文章的评论；空列表安全降级为 1 = 0 -->
+    <delete id="deleteByArticleIds">
+        DELETE FROM comment
+        <where>
+            <choose>
+                <when test="articleIds != null and articleIds.size() > 0">
+                    article_id IN
+                    <foreach collection="articleIds" item="articleId" open="(" separator="," close=")">
+                        #{articleId}
+                    </foreach>
+                </when>
+                <otherwise>
+                    1 = 0
+                </otherwise>
+            </choose>
+        </where>
+    </delete>
+
+    <!-- 删除指定分类下全部文章的评论 -->
+    <delete id="deleteByCategoryId">
+        DELETE FROM comment
+        WHERE article_id IN (
+            SELECT id FROM article WHERE category_id = #{categoryId}
+        )
+    </delete>
+
+</mapper>

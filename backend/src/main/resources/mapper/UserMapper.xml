@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.blog.mapper.UserMapper">
+
+    <!-- 用户实体完整结果映射（包含认证版本号，展示层由 DTO 过滤敏感字段） -->
+    <resultMap id="UserResultMap" type="com.blog.entity.User">
+        <id property="id" column="id"/>
+        <result property="username" column="username"/>
+        <result property="password" column="password"/>
+        <result property="nickname" column="nickname"/>
+        <result property="email" column="email"/>
+        <result property="avatar" column="avatar"/>
+        <result property="bio" column="bio"/>
+        <result property="role" column="role"/>
+        <result property="status" column="status"/>
+        <result property="authVersion" column="auth_version"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateTime" column="update_time"/>
+    </resultMap>
+
+    <sql id="BaseColumnList">
+        id, username, password, nickname, email, avatar, bio,
+        role, status, auth_version, create_time, update_time
+    </sql>
+
+    <!-- 新增用户并回填自增主键 -->
+    <insert id="insert" parameterType="com.blog.entity.User" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO `user` (
+            username, password, nickname, email, avatar, bio, role, status
+        ) VALUES (
+            #{username},
+            #{password},
+            #{nickname},
+            #{email,jdbcType=VARCHAR},
+            #{avatar,jdbcType=VARCHAR},
+            #{bio,jdbcType=VARCHAR},
+            COALESCE(#{role,jdbcType=INTEGER}, 0),
+            COALESCE(#{status,jdbcType=INTEGER}, 1)
+        )
+    </insert>
+
+    <!-- 按主键查询用户（用于资料展示与令牌实时撤权核验） -->
+    <select id="selectById" resultMap="UserResultMap">
+        SELECT <include refid="BaseColumnList"/>
+        FROM `user`
+        WHERE id = #{id}
+    </select>
+
+    <!-- 按唯一用户名查询用户 -->
+    <select id="selectByUsername" resultMap="UserResultMap">
+        SELECT <include refid="BaseColumnList"/>
+        FROM `user`
+        WHERE username = #{username}
+    </select>
+
+    <!-- 检查用户名唯一性 -->
+    <select id="countByUsername" resultType="int">
+        SELECT COUNT(*)
+        FROM `user`
+        WHERE username = #{username}
+    </select>
+
+    <!-- 更新用户基础资料 -->
+    <update id="updateProfile" parameterType="com.blog.entity.User">
+        UPDATE `user`
+        SET nickname = #{nickname},
+            email = #{email,jdbcType=VARCHAR},
+            bio = #{bio,jdbcType=VARCHAR}
+        WHERE id = #{id}
+    </update>
+
+    <!-- 更新用户头像路径 -->
+    <update id="updateAvatar">
+        UPDATE `user`
+        SET avatar = #{avatar,jdbcType=VARCHAR}
+        WHERE id = #{userId}
+    </update>
+
+    <!-- 更新用户密码哈希 -->
+    <update id="updatePassword">
+        UPDATE `user`
+        SET password = #{password}
+        WHERE id = #{userId}
+    </update>
+
+    <!-- 启用/禁用用户并原子递增 auth_version，确保旧令牌立即撤权 -->
+    <update id="updateStatus">
+        UPDATE `user`
+        SET status = #{status},
+            auth_version = auth_version + 1
+        WHERE id = #{userId}
+    </update>
+
+    <!-- 按主键删除用户 -->
+    <delete id="deleteById">
+        DELETE FROM `user`
+        WHERE id = #{id}
+    </delete>
+
+    <!-- 后台用户列表动态条件筛选与白名单列排序（配合 PageHelper 分页） -->
+    <select id="selectList" resultMap="UserResultMap">
+        SELECT <include refid="BaseColumnList"/>
+        FROM `user`
+        <where>
+            <if test="keyword != null and keyword.trim() != ''">
+                <bind name="trimmedKeyword" value="keyword.trim()"/>
+                AND (
+                    username LIKE CONCAT('%', #{trimmedKeyword}, '%')
+                    OR nickname LIKE CONCAT('%', #{trimmedKeyword}, '%')
+                    OR email LIKE CONCAT('%', #{trimmedKeyword}, '%')
+                )
+            </if>
+            <if test="role != null">
+                AND role = #{role}
+            </if>
+            <if test="status != null">
+                AND status = #{status}
+            </if>
+        </where>
+        ORDER BY
+        <choose>
+            <when test="sortBy == 'id'">id</when>
+            <when test="sortBy == 'username'">username</when>
+            <when test="sortBy == 'nickname'">nickname</when>
+            <when test="sortBy == 'role'">role</when>
+            <when test="sortBy == 'status'">status</when>
+            <when test="sortBy == 'createTime' or sortBy == 'create_time'">create_time</when>
+            <otherwise>create_time</otherwise>
+        </choose>
+        <choose>
+            <when test="sortOrder != null and sortOrder.equalsIgnoreCase('asc')">ASC</when>
+            <otherwise>DESC</otherwise>
+        </choose>
+        <if test="sortBy != 'id'">, id DESC</if>
+    </select>
+
+    <!-- 统计全部用户总数 -->
+    <select id="countAll" resultType="int">
+        SELECT COUNT(*)
+        FROM `user`
+    </select>
+
+    <!-- 历史媒体回填读取用户头像来源 -->
+    <select id="selectAllForBackfill" resultMap="UserResultMap">
+        SELECT id, avatar
+        FROM `user`
+        ORDER BY id ASC
+    </select>
+
+</mapper>

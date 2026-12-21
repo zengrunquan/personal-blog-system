@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.blog.mapper.CategoryMapper">
+
+    <!-- 分类基础结果映射 -->
+    <resultMap id="CategoryResultMap" type="com.blog.entity.Category">
+        <id property="id" column="id"/>
+        <result property="name" column="name"/>
+        <result property="description" column="description"/>
+        <result property="sortOrder" column="sort_order"/>
+        <result property="createTime" column="create_time"/>
+    </resultMap>
+
+    <!-- 分类及文章统计数关联结果映射 -->
+    <resultMap id="CategoryWithArticleCountResultMap" type="com.blog.entity.Category" extends="CategoryResultMap">
+        <result property="articleCount" column="article_count"/>
+    </resultMap>
+
+    <sql id="BaseColumnList">
+        id, name, description, sort_order, create_time
+    </sql>
+
+    <!-- 新增分类并回填自增主键 -->
+    <insert id="insert" parameterType="com.blog.entity.Category" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO category (name, description, sort_order)
+        VALUES (
+            #{name},
+            #{description,jdbcType=VARCHAR},
+            COALESCE(#{sortOrder,jdbcType=INTEGER}, 0)
+        )
+    </insert>
+
+    <!-- 按主键查询分类 -->
+    <select id="selectById" resultMap="CategoryResultMap">
+        SELECT <include refid="BaseColumnList"/>
+        FROM category
+        WHERE id = #{id}
+    </select>
+
+    <!-- 按名称查询分类 -->
+    <select id="selectByName" resultMap="CategoryResultMap">
+        SELECT <include refid="BaseColumnList"/>
+        FROM category
+        WHERE name = #{name}
+    </select>
+
+    <!-- 检查分类名是否存在 -->
+    <select id="countByName" resultType="int">
+        SELECT COUNT(*)
+        FROM category
+        WHERE name = #{name}
+    </select>
+
+    <!-- 查询全部分类（配合 PageHelper 分页） -->
+    <select id="selectAll" resultMap="CategoryResultMap">
+        SELECT <include refid="BaseColumnList"/>
+        FROM category
+        ORDER BY sort_order ASC, create_time DESC, id ASC
+    </select>
+
+    <!-- 统计分类总数 -->
+    <select id="countAll" resultType="int">
+        SELECT COUNT(*)
+        FROM category
+    </select>
+
+    <!-- 更新分类信息 -->
+    <update id="update" parameterType="com.blog.entity.Category">
+        UPDATE category
+        SET name = #{name},
+            description = #{description,jdbcType=VARCHAR},
+            sort_order = COALESCE(#{sortOrder,jdbcType=INTEGER}, 0)
+        WHERE id = #{id}
+    </update>
+
+    <!-- 按主键删除分类 -->
+    <delete id="deleteById">
+        DELETE FROM category
+        WHERE id = #{id}
+    </delete>
+
+    <!-- 公开分类统计（修复 10.19）：仅统计 status = 1 的已发布文章，且无已发布文章的分类仍保留并计为 0 -->
+    <select id="selectAllWithPublishedArticleCount" resultMap="CategoryWithArticleCountResultMap">
+        SELECT c.id, c.name, c.description, c.sort_order, c.create_time,
+               COUNT(a.id) AS article_count
+        FROM category c
+        LEFT JOIN article a ON c.id = a.category_id AND a.status = 1
+        GROUP BY c.id, c.name, c.description, c.sort_order, c.create_time
+        ORDER BY c.sort_order ASC, c.create_time DESC, c.id ASC
+    </select>
+
+    <!-- 管理后台分类统计（修复 10.19）：统计全量文章数（包含草稿与已发布） -->
+    <select id="selectAllWithAllArticleCount" resultMap="CategoryWithArticleCountResultMap">
+        SELECT c.id, c.name, c.description, c.sort_order, c.create_time,
+               COUNT(a.id) AS article_count
+        FROM category c
+        LEFT JOIN article a ON c.id = a.category_id
+        GROUP BY c.id, c.name, c.description, c.sort_order, c.create_time
+        ORDER BY c.sort_order ASC, c.create_time DESC, c.id ASC
+    </select>
+
+</mapper>

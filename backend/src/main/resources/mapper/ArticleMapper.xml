@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.blog.mapper.ArticleMapper">
+
+    <!-- 文章多表关联完整结果映射（文章 + 作者 + 分类 + 评论数） -->
+    <resultMap id="ArticleResultMap" type="com.blog.entity.Article">
+        <id property="id" column="id"/>
+        <result property="title" column="title"/>
+        <result property="content" column="content"/>
+        <result property="summary" column="summary"/>
+        <result property="coverImage" column="cover_image"/>
+        <result property="userId" column="user_id"/>
+        <result property="categoryId" column="category_id"/>
+        <result property="viewCount" column="view_count"/>
+        <result property="status" column="status"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateTime" column="update_time"/>
+        <result property="authorName" column="author_name"/>
+        <result property="authorNickname" column="author_nickname"/>
+        <result property="authorAvatar" column="author_avatar"/>
+        <result property="categoryName" column="category_name"/>
+        <result property="commentCount" column="comment_count"/>
+    </resultMap>
+
+    <!-- 多表关联查询主干 -->
+    <sql id="ArticleDetailSelect">
+        SELECT a.id, a.title, a.content, a.summary, a.cover_image,
+               a.user_id, a.category_id, a.view_count, a.status,
+               a.create_time, a.update_time,
+               u.username AS author_name,
+               u.nickname AS author_nickname,
+               u.avatar AS author_avatar,
+               c.name AS category_name,
+               (SELECT COUNT(*) FROM comment cm WHERE cm.article_id = a.id) AS comment_count
+        FROM article a
+        LEFT JOIN `user` u ON a.user_id = u.id
+        LEFT JOIN category c ON a.category_id = c.id
+    </sql>
+
+    <!-- 动态组合筛选条件（修复 10.20）：列表查询与总数统计共享完全一致的条件口径 -->
+    <sql id="ArticleConditionWhere">
+        <where>
+            <if test="status != null">
+                AND a.status = #{status}
+            </if>
+            <if test="categoryId != null">
+                AND a.category_id = #{categoryId}
+            </if>
+            <if test="userId != null">
+                AND a.user_id = #{userId}
+            </if>
+            <if test="keyword != null and keyword.trim() != ''">
+                <bind name="trimmedKeyword" value="keyword.trim()"/>
+                AND (
+                    a.title LIKE CONCAT('%', #{trimmedKeyword}, '%')
+                    OR a.summary LIKE CONCAT('%', #{trimmedKeyword}, '%')
+                )
+            </if>
+        </where>
+    </sql>
+
+    <!-- 新增文章并回填自增主键 -->
+    <insert id="insert" parameterType="com.blog.entity.Article" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO article (
+            title, content, summary, cover_image, user_id, category_id, status
+        ) VALUES (
+            #{title},
+            #{content},
+            #{summary,jdbcType=VARCHAR},
+            #{coverImage,jdbcType=VARCHAR},
+            #{userId},
+            #{categoryId},
+            COALESCE(#{status,jdbcType=INTEGER}, 1)
+        )
+    </insert>
+
+    <!-- 按主键多表关联查询文章详情 -->
+    <select id="selectById" resultMap="ArticleResultMap">
+        <include refid="ArticleDetailSelect"/>
+        WHERE a.id = #{id}
+    </select>
+
+    <!-- 更新文章内容与元信息 -->
+    <update id="update" parameterType="com.blog.entity.Article">
+        UPDATE article
+        SET title = #{title},
+            content = #{content},
+            summary = #{summary,jdbcType=VARCHAR},
+            cover_image = #{coverImage,jdbcType=VARCHAR},
+            category_id = #{categoryId},
+            status = COALESCE(#{status,jdbcType=INTEGER}, 1)
+        WHERE id = #{id}
+    </update>
+
+    <!-- 按主键删除单篇文章 -->
+    <delete id="deleteById">
+        DELETE FROM article
+        WHERE id = #{id}
+    </delete>
+
+    <!-- 批量删除文章并返回真实删除行数（修复 10.16）；空列表安全降级为 1 = 0 防止语法错误或误删 -->
+    <delete id="deleteByIds">
+        DELETE FROM article
+        <where>
+            <choose>
+                <when test="ids != null and ids.size() > 0">
+                    id IN
+                    <foreach collection="ids" item="id" open="(" separator="," close=")">
+                        #{id}
+                    </foreach>
+                </when>
+                <otherwise>
+                    1 = 0
+                </otherwise>
+            </choose>
+        </where>
+    </delete>
+
+    <!-- 删除指定分类下的全部文章 -->
+    <delete id="deleteByCategoryId">
+        DELETE FROM article
+        WHERE category_id = #{categoryId}
+    </delete>
+
+    <!-- 多表关联动态组合筛选与白名单列排序（修复 10.20 + 列表列排序，配合 PageHelper 分页） -->
+    <select id="selectByCondition" resultMap="ArticleResultMap">
+        <include refid="ArticleDetailSelect"/>
+        <include refid="ArticleConditionWhere"/>
+        ORDER BY
+        <choose>
+            <when test="sortBy == 'id'">a.id</when>
+            <when test="sortBy == 'title'">a.title</when>
+            <when test="sortBy == 'viewCount' or sortBy == 'view_count'">a.view_count</when>
+            <when test="sortBy == 'status'">a.status</when>
+            <when test="sortBy == 'updateTime' or sortBy == 'update_time'">a.update_time</when>
+            <when test="sortBy == 'commentCount' or sortBy == 'comment_count'">comment_count</when>
+            <when test="sortBy == 'createTime' or sortBy == 'create_time'">a.create_time</when>
+            <otherwise>a.create_time</otherwise>
+        </choose>
+        <choose>
+            <when test="sortOrder != null and sortOrder.equalsIgnoreCase('asc')">ASC</when>
+            <otherwise>DESC</otherwise>
+        </choose>
+        <if test="sortBy != 'id'">, a.id DESC</if>
+    </select>
+
+    <!-- 动态条件统计文章总数（与 selectByCondition 同口径） -->
+    <select id="countByCondition" resultType="int">
+        SELECT COUNT(*)
+        FROM article a
+        <include refid="ArticleConditionWhere"/>
+    </select>
+
+    <!-- 原子递增文章浏览量 -->
+    <update id="incrementViewCount">
+        UPDATE article
+        SET view_count = view_count + 1
+        WHERE id = #{id}
+    </update>
+
+    <!-- 查询全量文章（供管理后台 CSV / Excel 导出） -->
+    <select id="selectAllForExport" resultMap="ArticleResultMap">
+        <include refid="ArticleDetailSelect"/>
+        ORDER BY a.create_time DESC, a.id DESC
+    </select>
+
+    <!-- 历史媒体回填读取文章正文与封面来源 -->
+    <select id="selectAllForBackfill" resultMap="ArticleResultMap">
+        SELECT id, content, cover_image
+        FROM article
+        ORDER BY id ASC
+    </select>
+
+</mapper>
