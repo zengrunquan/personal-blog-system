@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bookmark, Clock3, MessageCircle } from 'lucide-vue-next'
+import { Bookmark, Clock3, Eye, MessageCircle } from 'lucide-vue-next'
 import { computed } from 'vue'
 import type { Article } from '@/api/types'
 
@@ -32,6 +32,7 @@ const date = computed(() => {
       <div class="article-meta">
         <span><Clock3 :size="15" />{{ date.full }}</span>
         <span><Bookmark :size="15" />{{ article.categoryName || '未分类' }}</span>
+        <span><Eye :size="15" />{{ article.viewCount ?? 0 }} 次阅读</span>
         <span><MessageCircle :size="15" />{{ article.commentCount || 0 }} 条评论</span>
       </div>
     </div>

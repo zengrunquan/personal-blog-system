@@ -313,7 +313,60 @@ textarea.form-control {
   gap: var(--space-2);
 }
 
+.table-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.table-sort-button:hover,
+.table-sort-button.active {
+  color: var(--vermilion);
+}
+
+.mobile-sort-bar {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: var(--space-3);
+}
+
+.mobile-sort-bar span {
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+}
+
+.mobile-sort-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.32rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink-soft);
+  background: var(--paper-light);
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.mobile-sort-chip.active {
+  color: var(--vermilion);
+  border-color: var(--vermilion);
+  font-weight: 600;
+}
+
 @media (max-width: 760px) {
+  .mobile-sort-bar {
+    display: flex;
+  }
   .page-container {
     width: min(calc(100% - 32px), var(--content));
   }

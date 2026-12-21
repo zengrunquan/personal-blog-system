@@ -5,7 +5,7 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 5_000 },
   use: {
-    baseURL: process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4173/personal_blog_system_war_exploded/',
+    baseURL: process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4173/',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     channel: 'chrome',
@@ -24,7 +24,7 @@ export default defineConfig({
     ? undefined
     : {
         command: 'pnpm preview --port 4173',
-        url: 'http://127.0.0.1:4173/personal_blog_system_war_exploded/',
+        url: 'http://127.0.0.1:4173/',
         reuseExistingServer: true,
       },
 })

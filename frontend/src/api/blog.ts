@@ -1,12 +1,17 @@
-import { http, unwrap } from './http'
+import { downloadFile, http, unwrap } from './http'
 import type {
+  AdminArticleSortBy,
+  AdminUserSortBy,
   ApiResponse,
   Article,
+  AuthTokenData,
   Category,
   Comment,
   HomeData,
   PageResult,
+  PublicArticleSortBy,
   SessionData,
+  SortOrder,
   UploadResult,
   User,
 } from './types'
@@ -14,7 +19,7 @@ import type {
 export const authApi = {
   session: () => unwrap(http.get<ApiResponse<SessionData>>('/auth/session')),
   login: (payload: { username: string; password: string }) =>
-    unwrap(http.post<ApiResponse<{ user: User; csrfToken: string }>>('/auth/login', payload)),
+    unwrap(http.post<ApiResponse<AuthTokenData>>('/auth/login', payload)),
   logout: () => unwrap(http.post<ApiResponse<{ authenticated: boolean }>>('/auth/logout')),
   register: (payload: { username: string; password: string; nickname: string; email: string }) =>
     unwrap(http.post<ApiResponse<{ username: string }>>('/auth/register', payload)),
@@ -28,7 +33,14 @@ export const authApi = {
 
 export const publicApi = {
   home: () => unwrap(http.get<ApiResponse<HomeData>>('/home')),
-  articles: (params: { page?: number; pageSize?: number; q?: string; category?: number }) =>
+  articles: (params: {
+    page?: number
+    pageSize?: number
+    q?: string
+    category?: number
+    sortBy?: PublicArticleSortBy
+    sortOrder?: SortOrder
+  }) =>
     unwrap(
       http.get<ApiResponse<{ articles: PageResult<Article>; categories: Category[] }>>(
         '/articles',
@@ -58,8 +70,14 @@ export const meApi = {
     unwrap(http.put<ApiResponse<User>>('/me', payload)),
   password: (payload: { oldPassword: string; newPassword: string }) =>
     unwrap(http.put<ApiResponse<{ changed: boolean }>>('/me/password', payload)),
-  articles: (params: { page?: number; pageSize?: number }) =>
-    unwrap(http.get<ApiResponse<PageResult<Article>>>('/me/articles', { params })),
+  articles: (params: {
+    page?: number
+    pageSize?: number
+    status?: number
+    q?: string
+    sortBy?: AdminArticleSortBy
+    sortOrder?: SortOrder
+  }) => unwrap(http.get<ApiResponse<PageResult<Article>>>('/me/articles', { params })),
   avatar: (file: File) => {
     const data = new FormData()
     data.append('file', file)
@@ -78,6 +96,25 @@ export const uploadApi = {
     data.append('file', file)
     return unwrap(http.post<ApiResponse<UploadResult>>('/uploads/files', data))
   },
+  imagesBatch: (files: File[]) => {
+    const data = new FormData()
+    for (const file of files) {
+      data.append('files', file)
+    }
+    return unwrap(http.post<ApiResponse<UploadResult[]>>('/uploads/images/batch', data))
+  },
+  filesBatch: (files: File[]) => {
+    const data = new FormData()
+    for (const file of files) {
+      data.append('files', file)
+    }
+    return unwrap(http.post<ApiResponse<UploadResult[]>>('/uploads/files/batch', data))
+  },
+}
+
+export const mediaApi = {
+  downloadAttachment: (fileName: string, fallbackName = fileName) =>
+    downloadFile(`/files/${encodeURIComponent(fileName)}/download`, fallbackName),
 }
 
 export interface DashboardData {
@@ -87,8 +124,15 @@ export interface DashboardData {
 
 export const adminApi = {
   dashboard: () => unwrap(http.get<ApiResponse<DashboardData>>('/admin/dashboard')),
-  users: (params: { page?: number; pageSize?: number }) =>
-    unwrap(http.get<ApiResponse<PageResult<User>>>('/admin/users', { params })),
+  users: (params: {
+    page?: number
+    pageSize?: number
+    q?: string
+    role?: number
+    status?: number
+    sortBy?: AdminUserSortBy
+    sortOrder?: SortOrder
+  }) => unwrap(http.get<ApiResponse<PageResult<User>>>('/admin/users', { params })),
   setUserStatus: (id: number, status: number) =>
     unwrap(
       http.put<ApiResponse<{ id: number; status: number }>>(`/admin/users/${id}/status`, {
@@ -97,12 +141,22 @@ export const adminApi = {
     ),
   deleteUser: (id: number) =>
     unwrap(http.delete<ApiResponse<{ id: number }>>(`/admin/users/${id}`)),
-  articles: (params: { page?: number; pageSize?: number }) =>
-    unwrap(http.get<ApiResponse<PageResult<Article>>>('/admin/articles', { params })),
+  articles: (params: {
+    page?: number
+    pageSize?: number
+    status?: number
+    category?: number
+    q?: string
+    sortBy?: AdminArticleSortBy
+    sortOrder?: SortOrder
+  }) => unwrap(http.get<ApiResponse<PageResult<Article>>>('/admin/articles', { params })),
   deleteArticle: (id: number) =>
     unwrap(http.delete<ApiResponse<{ id: number }>>(`/admin/articles/${id}`)),
   batchDeleteArticles: (ids: number[]) =>
     unwrap(http.post<ApiResponse<{ deleted: number }>>('/admin/articles/batch-delete', { ids })),
+  exportArticlesCsv: () =>
+    downloadFile('/admin/articles/export', 'articles.csv', { format: 'csv' }),
+  exportArticlesExcel: () => downloadFile('/admin/articles/export/excel', 'articles.xlsx'),
   categories: () => unwrap(http.get<ApiResponse<Category[]>>('/admin/categories')),
   createCategory: (payload: Pick<Category, 'name' | 'description' | 'sortOrder'>) =>
     unwrap(http.post<ApiResponse<{ created: boolean }>>('/admin/categories', payload)),

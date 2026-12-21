@@ -8,9 +8,11 @@ import {
   Bold,
   Code2,
   FileUp,
+  FolderUp,
   Heading1,
   Heading2,
   ImagePlus,
+  Images,
   Italic,
   Link2,
   List,
@@ -20,7 +22,11 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import { uploadApi } from '@/api/blog'
-import { AppError } from '@/api/types'
+import { AppError, type UploadResult } from '@/api/types'
+
+const MAX_BATCH_FILES = 10
+
+type UploadMode = 'auto' | 'batch'
 
 const props = withDefaults(defineProps<{ modelValue: string; disabled?: boolean }>(), {
   disabled: false,
@@ -32,7 +38,10 @@ const emit = defineEmits<{
 const imageInput = ref<HTMLInputElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploadError = ref('')
+const uploadStatus = ref('')
 const uploading = ref(false)
+let imageUploadMode: UploadMode = 'auto'
+let fileUploadMode: UploadMode = 'auto'
 let isAlive = true
 
 const editor = useEditor({
@@ -82,23 +91,78 @@ function setLink(): void {
   editor.value.chain().focus().extendMarkRange('link').setLink({ href: href.trim() }).run()
 }
 
+function triggerImagePicker(mode: UploadMode): void {
+  imageUploadMode = mode
+  imageInput.value?.click()
+}
+
+function triggerFilePicker(mode: UploadMode): void {
+  fileUploadMode = mode
+  fileInput.value?.click()
+}
+
+function buildAttachmentHtml(item: UploadResult): string {
+  const safeName = item.originalName.replace(/[<>&"']/g, '')
+  const safeUrl = item.url.replace(/[<>&"']/g, '')
+  return `<p><a href="${safeUrl}" rel="nofollow">下载附件：${safeName}</a></p>`
+}
+
 async function uploadImage(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = Array.from(input.files ?? [])
+  const mode = imageUploadMode
+  imageUploadMode = 'auto'
   const currentEditor = editor.value
-  if (!file || !currentEditor || props.disabled || uploading.value) {
+
+  if (files.length === 0 || !currentEditor || props.disabled || uploading.value) {
     input.value = ''
     return
   }
+
+  if (files.length > MAX_BATCH_FILES) {
+    uploadStatus.value = ''
+    uploadError.value = `单次最多批量上传 ${MAX_BATCH_FILES} 张图片`
+    input.value = ''
+    return
+  }
+
+  const useBatch = mode === 'batch' || files.length > 1
   uploading.value = true
   emit('uploading-change', true)
   uploadError.value = ''
+  uploadStatus.value = useBatch ? `正在批量上传 ${files.length} 张图片…` : '正在上传图片…'
+
   try {
-    const uploaded = await uploadApi.image(file)
-    if (!isAlive || editor.value !== currentEditor) return
-    currentEditor.chain().focus().setImage({ src: uploaded.url, alt: uploaded.originalName }).run()
+    if (useBatch) {
+      const uploadedList = await uploadApi.imagesBatch(files)
+      if (!isAlive || editor.value !== currentEditor) return
+      if (uploadedList.length === 1 && uploadedList[0]) {
+        currentEditor
+          .chain()
+          .focus()
+          .setImage({ src: uploadedList[0].url, alt: uploadedList[0].originalName })
+          .run()
+      } else if (uploadedList.length > 1) {
+        const nodes = uploadedList.map((item) => ({
+          type: 'image',
+          attrs: { src: item.url, alt: item.originalName },
+        }))
+        currentEditor.chain().focus().insertContent(nodes).run()
+      }
+      uploadStatus.value = `已批量上传并插入 ${uploadedList.length} 张图片`
+    } else {
+      const uploaded = await uploadApi.image(files[0])
+      if (!isAlive || editor.value !== currentEditor) return
+      currentEditor
+        .chain()
+        .focus()
+        .setImage({ src: uploaded.url, alt: uploaded.originalName })
+        .run()
+      uploadStatus.value = ''
+    }
   } catch (error) {
     if (!isAlive || editor.value !== currentEditor) return
+    uploadStatus.value = ''
     uploadError.value = error instanceof AppError ? error.message : '图片上传失败'
     console.error(
       `[DEBUG] ${new Date().toISOString()} [RichTextEditor.uploadImage] 上传失败`,
@@ -115,26 +179,47 @@ async function uploadImage(event: Event): Promise<void> {
 
 async function uploadFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = Array.from(input.files ?? [])
+  const mode = fileUploadMode
+  fileUploadMode = 'auto'
   const currentEditor = editor.value
-  if (!file || !currentEditor || props.disabled || uploading.value) {
+
+  if (files.length === 0 || !currentEditor || props.disabled || uploading.value) {
     input.value = ''
     return
   }
+
+  if (files.length > MAX_BATCH_FILES) {
+    uploadStatus.value = ''
+    uploadError.value = `单次最多批量上传 ${MAX_BATCH_FILES} 个附件`
+    input.value = ''
+    return
+  }
+
+  const useBatch = mode === 'batch' || files.length > 1
   uploading.value = true
   emit('uploading-change', true)
   uploadError.value = ''
+  uploadStatus.value = useBatch ? `正在批量上传 ${files.length} 个附件…` : '正在上传附件…'
+
   try {
-    const uploaded = await uploadApi.file(file)
-    if (!isAlive || editor.value !== currentEditor) return
-    const safeName = uploaded.originalName.replace(/[<>&"']/g, '')
-    currentEditor
-      .chain()
-      .focus()
-      .insertContent(`<p><a href="${uploaded.url}" rel="nofollow">下载附件：${safeName}</a></p>`)
-      .run()
+    if (useBatch) {
+      const uploadedList = await uploadApi.filesBatch(files)
+      if (!isAlive || editor.value !== currentEditor) return
+      const html = uploadedList.map(buildAttachmentHtml).join('')
+      if (html) {
+        currentEditor.chain().focus().insertContent(html).run()
+      }
+      uploadStatus.value = `已批量上传并插入 ${uploadedList.length} 个附件`
+    } else {
+      const uploaded = await uploadApi.file(files[0])
+      if (!isAlive || editor.value !== currentEditor) return
+      currentEditor.chain().focus().insertContent(buildAttachmentHtml(uploaded)).run()
+      uploadStatus.value = ''
+    }
   } catch (error) {
     if (!isAlive || editor.value !== currentEditor) return
+    uploadStatus.value = ''
     uploadError.value = error instanceof AppError ? error.message : '附件上传失败'
     console.error(`[DEBUG] ${new Date().toISOString()} [RichTextEditor.uploadFile] 上传失败`, error)
   } finally {
@@ -240,17 +325,33 @@ onBeforeUnmount(() => {
         type="button"
         title="上传图片"
         :disabled="disabled || uploading"
-        @click="imageInput?.click()"
+        @click="triggerImagePicker('auto')"
       >
         <ImagePlus :size="18" />
       </button>
       <button
         type="button"
+        title="批量上传图片"
+        :disabled="disabled || uploading"
+        @click="triggerImagePicker('batch')"
+      >
+        <Images :size="18" />
+      </button>
+      <button
+        type="button"
         title="上传附件"
         :disabled="disabled || uploading"
-        @click="fileInput?.click()"
+        @click="triggerFilePicker('auto')"
       >
         <FileUp :size="18" />
+      </button>
+      <button
+        type="button"
+        title="批量上传附件"
+        :disabled="disabled || uploading"
+        @click="triggerFilePicker('batch')"
+      >
+        <FolderUp :size="18" />
       </button>
       <span class="toolbar-spacer"></span>
       <button
@@ -275,6 +376,7 @@ onBeforeUnmount(() => {
       ref="imageInput"
       class="visually-hidden"
       type="file"
+      multiple
       accept="image/jpeg,image/png,image/gif,image/webp"
       :disabled="disabled || uploading"
       @change="uploadImage"
@@ -283,10 +385,12 @@ onBeforeUnmount(() => {
       ref="fileInput"
       class="visually-hidden"
       type="file"
+      multiple
       :disabled="disabled || uploading"
       @change="uploadFile"
     />
-    <p v-if="uploadError" class="field-error">{{ uploadError }}</p>
+    <p v-if="uploadStatus" class="upload-status" role="status">{{ uploadStatus }}</p>
+    <p v-if="uploadError" class="field-error" role="alert">{{ uploadError }}</p>
   </div>
 </template>
 
@@ -362,6 +466,13 @@ onBeforeUnmount(() => {
   max-height: 520px;
   margin: 1.5rem auto;
   object-fit: contain;
+}
+
+.upload-status {
+  margin: 0;
+  padding: 0 1rem 0.7rem;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
 }
 
 .field-error {

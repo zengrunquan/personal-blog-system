@@ -9,14 +9,50 @@ const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 const form = reactive({ username: '', password: '' })
+const fieldErrors = ref<Record<string, string>>({})
+const touched = reactive({ username: false, password: false })
 const error = ref('')
 const busy = ref(false)
 const message = computed(
   () => session.sessionMessage || (route.query.registered ? '注册成功，请使用新账号登录' : ''),
 )
 
+function validateField(field: 'username' | 'password'): boolean {
+  if (field === 'username') {
+    if (!form.username.trim()) {
+      fieldErrors.value.username = '请输入用户名'
+      return false
+    }
+    delete fieldErrors.value.username
+    return true
+  }
+
+  if (!form.password) {
+    fieldErrors.value.password = '请输入密码'
+    return false
+  }
+  delete fieldErrors.value.password
+  return true
+}
+
+function handleBlur(field: 'username' | 'password'): void {
+  touched[field] = true
+  validateField(field)
+}
+
+function handleInput(field: 'username' | 'password'): void {
+  error.value = ''
+  if (touched[field] || fieldErrors.value[field]) {
+    validateField(field)
+  }
+}
+
 async function submit(): Promise<void> {
-  if (!form.username.trim() || !form.password) {
+  touched.username = true
+  touched.password = true
+  const validUsername = validateField('username')
+  const validPassword = validateField('password')
+  if (!validUsername || !validPassword) {
     error.value = '请输入用户名和密码'
     return
   }
@@ -25,14 +61,19 @@ async function submit(): Promise<void> {
   try {
     const user = await session.login(form.username.trim(), form.password)
     const target =
-      typeof route.query.redirect === 'string'
+      typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
         ? route.query.redirect
         : user.role === 1
           ? '/admin'
           : '/'
     await router.push(target)
   } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '登录失败，请稍后重试'
+    if (caught instanceof AppError) {
+      error.value = caught.message
+      fieldErrors.value = caught.fieldErrors ? { ...caught.fieldErrors } : {}
+    } else {
+      error.value = '登录失败，请稍后重试'
+    }
   } finally {
     busy.value = false
   }
@@ -46,12 +87,12 @@ async function submit(): Promise<void> {
       <h1>回来继续写，<br />也继续读。</h1>
       <p>登录后可以管理个人资料、文章草稿与评论。</p>
     </div>
-    <form class="auth-paper auth-form" @submit.prevent="submit">
+    <form class="auth-paper auth-form" novalidate @submit.prevent="submit">
       <header>
         <h2>登录</h2>
         <p>使用你的博客账号</p>
       </header>
-      <p v-if="message" class="form-success">{{ message }}</p>
+      <p v-if="message" class="form-success" role="status">{{ message }}</p>
       <div class="form-field">
         <label for="username">用户名</label>
         <div class="input-with-icon">
@@ -60,8 +101,11 @@ async function submit(): Promise<void> {
             v-model="form.username"
             class="form-control"
             autocomplete="username"
+            @blur="handleBlur('username')"
+            @input="handleInput('username')"
           />
         </div>
+        <p v-if="fieldErrors.username" class="field-error">{{ fieldErrors.username }}</p>
       </div>
       <div class="form-field">
         <label for="password">密码</label>
@@ -72,10 +116,13 @@ async function submit(): Promise<void> {
             class="form-control"
             type="password"
             autocomplete="current-password"
+            @blur="handleBlur('password')"
+            @input="handleInput('password')"
           />
         </div>
+        <p v-if="fieldErrors.password" class="field-error">{{ fieldErrors.password }}</p>
       </div>
-      <p v-if="error" class="form-error">{{ error }}</p>
+      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
       <button class="button button--primary auth-submit" type="submit" :disabled="busy">
         {{ busy ? '正在登录…' : '登录' }}<ArrowRight :size="18" />
       </button>

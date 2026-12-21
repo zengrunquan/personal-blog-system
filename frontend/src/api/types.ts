@@ -72,8 +72,22 @@ export interface HomeData {
 export interface SessionData {
   authenticated: boolean
   user: User | null
-  csrfToken: string
 }
+
+export interface AuthTokenData {
+  token: string
+  expiresIn: number
+  user: User
+}
+
+export type SortOrder = 'asc' | 'desc'
+
+export type PublicArticleSortBy = 'createTime' | 'viewCount' | 'commentCount' | 'title'
+
+export type AdminArticleSortBy =
+  'id' | 'title' | 'status' | 'viewCount' | 'commentCount' | 'createTime' | 'updateTime'
+
+export type AdminUserSortBy = 'id' | 'username' | 'nickname' | 'role' | 'status' | 'createTime'
 
 export interface UploadResult {
   storedName: string

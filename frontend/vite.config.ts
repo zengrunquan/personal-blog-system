@@ -2,11 +2,8 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-const productionBase = '/personal_blog_system_war_exploded/'
-const contextPath = productionBase.slice(0, -1)
-
-export default defineConfig(({ command }) => ({
-  base: command === 'serve' ? '/' : productionBase,
+export default defineConfig({
+  base: '/',
   plugins: [vue()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
@@ -17,19 +14,10 @@ export default defineConfig(({ command }) => ({
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,
-        cookiePathRewrite: '/',
-        rewrite: (path) => `${contextPath}${path}`,
       },
       '/uploads': {
         target: 'http://localhost:8080',
         changeOrigin: true,
-        cookiePathRewrite: '/',
-        rewrite: (path) => `${contextPath}${path}`,
-      },
-      [contextPath]: {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-        cookiePathRewrite: '/',
       },
     },
   },
@@ -38,4 +26,4 @@ export default defineConfig(({ command }) => ({
     emptyOutDir: true,
     sourcemap: true,
   },
-}))
+})

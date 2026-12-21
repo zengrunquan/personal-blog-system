@@ -8,6 +8,8 @@ vi.mock('@/api/blog', () => ({
   uploadApi: {
     image: vi.fn(),
     file: vi.fn(),
+    imagesBatch: vi.fn(),
+    filesBatch: vi.fn(),
   },
 }))
 
@@ -31,13 +33,17 @@ function uploadedResult(url: string, originalName = '内容.png'): UploadResult 
   }
 }
 
-async function chooseFile(input: HTMLInputElement) {
+async function chooseFiles(input: HTMLInputElement, files: File[]) {
   Object.defineProperty(input, 'files', {
     configurable: true,
-    value: [new File(['content'], 'sample.png', { type: 'image/png' })],
+    value: files,
   })
   input.dispatchEvent(new Event('change', { bubbles: true }))
   await flushPromises()
+}
+
+async function chooseFile(input: HTMLInputElement) {
+  await chooseFiles(input, [new File(['content'], 'sample.png', { type: 'image/png' })])
 }
 
 describe('RichTextEditor 会话与上传状态', () => {
@@ -49,7 +55,7 @@ describe('RichTextEditor 会话与上传状态', () => {
     vi.restoreAllMocks()
   })
 
-  it('禁用时关闭 TipTap 编辑能力和上传入口', async () => {
+  it('禁用时关闭 TipTap 编辑能力和单/批量上传入口', async () => {
     const wrapper = mount(RichTextEditor, {
       props: { modelValue: '<p>正文</p>', disabled: true },
     })
@@ -57,7 +63,9 @@ describe('RichTextEditor 会话与上传状态', () => {
 
     expect(wrapper.get('[contenteditable]').attributes('contenteditable')).toBe('false')
     expect(wrapper.get('button[title="上传图片"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('button[title="批量上传图片"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('button[title="上传附件"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('button[title="批量上传附件"]').attributes('disabled')).toBeDefined()
   })
 
   it('仅切换禁用状态不发送正文更新、不改变正文或撤销历史', async () => {
@@ -121,15 +129,17 @@ describe('RichTextEditor 会话与上传状态', () => {
 
   it('附件成功时插入安全显示名，失败时显示可读错误', async () => {
     vi.mocked(uploadApi.file)
-      .mockResolvedValueOnce(uploadedResult('/uploads/files/a.pdf', '<报告&".pdf'))
+      .mockResolvedValueOnce(uploadedResult('/api/files/a.pdf/download', '<报告&".pdf'))
       .mockRejectedValueOnce(new Error('网络不可用'))
     const wrapper = mount(RichTextEditor, { props: { modelValue: '<p>正文</p>' } })
     await flushPromises()
 
     await chooseFile(wrapper.get('input:not([accept])').element as HTMLInputElement)
     await flushPromises()
-    expect(wrapper.get('a[href="/uploads/files/a.pdf"]').text()).toBe('下载附件：报告.pdf')
-    expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toContain('href="/uploads/files/a.pdf"')
+    expect(wrapper.get('a[href="/api/files/a.pdf/download"]').text()).toBe('下载附件：报告.pdf')
+    expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toContain(
+      'href="/api/files/a.pdf/download"',
+    )
 
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
     await chooseFile(wrapper.get('input:not([accept])').element as HTMLInputElement)
@@ -151,5 +161,56 @@ describe('RichTextEditor 会话与上传状态', () => {
     expect(wrapper.text()).toContain('图片上传失败')
     expect(wrapper.emitted('uploading-change')).toEqual([[true], [false]])
     expect(errorLog).toHaveBeenCalledOnce()
+  })
+
+  it('支持多张图片批量上传并依次插入正文', async () => {
+    vi.mocked(uploadApi.imagesBatch).mockResolvedValue([
+      uploadedResult('/uploads/images/batch-1.png', '图1.png'),
+      uploadedResult('/uploads/images/batch-2.png', '图2.png'),
+    ])
+    const wrapper = mount(RichTextEditor, { props: { modelValue: '<p>正文</p>' } })
+    await flushPromises()
+
+    const input = wrapper.get('input[accept*="image/"]').element as HTMLInputElement
+    expect(input.multiple).toBe(true)
+
+    await chooseFiles(input, [
+      new File(['1'], 'a.png', { type: 'image/png' }),
+      new File(['2'], 'b.png', { type: 'image/png' }),
+    ])
+
+    expect(uploadApi.imagesBatch).toHaveBeenCalledTimes(1)
+    expect(uploadApi.image).not.toHaveBeenCalled()
+    expect(wrapper.find('img[src="/uploads/images/batch-1.png"]').exists()).toBe(true)
+    expect(wrapper.find('img[src="/uploads/images/batch-2.png"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('已批量上传并插入 2 张图片')
+    expect(wrapper.emitted('uploading-change')).toEqual([[true], [false]])
+  })
+
+  it('支持多个附件批量上传并拒绝超出 10 个文件的批量选择', async () => {
+    vi.mocked(uploadApi.filesBatch).mockResolvedValue([
+      uploadedResult('/api/files/f1.pdf/download', '报告1.pdf'),
+      uploadedResult('/api/files/f2.zip/download', '源码<2>.zip'),
+    ])
+    const wrapper = mount(RichTextEditor, { props: { modelValue: '<p>正文</p>' } })
+    await flushPromises()
+
+    const input = wrapper.get('input:not([accept])').element as HTMLInputElement
+    expect(input.multiple).toBe(true)
+
+    await chooseFiles(input, [
+      new File(['1'], 'r1.pdf', { type: 'application/pdf' }),
+      new File(['2'], 's2.zip', { type: 'application/zip' }),
+    ])
+
+    expect(uploadApi.filesBatch).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('a[href="/api/files/f1.pdf/download"]').text()).toBe('下载附件：报告1.pdf')
+    expect(wrapper.get('a[href="/api/files/f2.zip/download"]').text()).toBe('下载附件：源码2.zip')
+    expect(wrapper.text()).toContain('已批量上传并插入 2 个附件')
+
+    const tooMany = Array.from({ length: 11 }, (_, idx) => new File(['x'], `f${idx}.txt`))
+    await chooseFiles(input, tooMany)
+    expect(uploadApi.filesBatch).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('单次最多批量上传 10 个附件')
   })
 })

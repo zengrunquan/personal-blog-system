@@ -21,9 +21,11 @@ async function search(): Promise<void> {
 async function logout(): Promise<void> {
   try {
     await session.logout()
-    await router.push({ name: 'home' })
   } catch (error) {
     console.error(`[DEBUG] ${new Date().toISOString()} [SiteHeader.logout] 退出失败`, error)
+  } finally {
+    open.value = false
+    await router.push({ name: 'home' })
   }
 }
 </script>

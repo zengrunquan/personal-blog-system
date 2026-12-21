@@ -1,8 +1,6 @@
 import { chromium } from '@playwright/test'
 
-const baseUrl =
-  process.env.QA_BASE_URL ??
-  'http://localhost:8080/personal_blog_system_war_exploded/'
+const baseUrl = process.env.QA_BASE_URL ?? 'http://localhost:5173/'
 const outputDir = process.env.QA_OUTPUT_DIR
 
 if (!outputDir) {
