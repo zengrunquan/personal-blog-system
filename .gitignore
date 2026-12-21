@@ -1,6 +1,7 @@
 # 编译产物
 target/
 backend/target/
+dist/
 frontend/dist/
 frontend/coverage/
 frontend/playwright-report/
@@ -8,6 +9,9 @@ frontend/test-results/
 *.class
 *.jar
 *.war
+
+# 大体积文档与本地交付说明书（置于仓库外部管理）
+*.docx
 
 # IDE配置
 .idea/

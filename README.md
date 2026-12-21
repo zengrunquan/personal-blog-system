@@ -1,90 +1,176 @@
-# 个人博客系统
+# 个人博客系统（Personal Blog System）
 
-基于 Vue 3 与 Java Servlet 的前后端分离博客，包含文章阅读与评论、用户中心、富文本编辑器和管理后台。
+基于 **SpringBoot 2.7 + MyBatis + Vue 3 + TypeScript** 构建的前后端分离个人博客系统（JavaEE 课程期末项目）。后端仅提供 RESTful JSON API（不返回任何 JSP/HTML 视图），前端采用 Vue 3 单页应用并通过 Axios 统一封装请求与 JWT Bearer 鉴权，完整实现双角色权限控制、文章创作与富文本管理、分类与评论互动、三场景媒体文件上传、受保护附件登录下载、CSV/Excel 双报表导出、前后端联动列表排序及 Docker Compose 一键部署。
+
+## 技术路线
+
+- **后端**：SpringBoot 路线（SpringBoot 2.7.18 + Spring MVC + MyBatis 2.3.2 + PageHelper 1.4.7 + Druid 1.2.20 + Redis 缓存与降级 + Apache POI 5.2.5 + SpringDoc OpenAPI 1.7.0，编译目标 Java 11）
+- **前端**：Vue.js（Vue 3 + TypeScript + Vite 6 + Pinia + Vue Router 4 + Axios + TipTap + DOMPurify）
+- **认证方式**：Token 认证（JWT 标准库 `jjwt 0.11.5`，通过 `Authorization: Bearer <token>` 请求头鉴权 + 注销黑名单 + 数据库 `user.auth_version` 实时撤权）
+- **数据库**：MySQL 8.0（同时兼容 MariaDB 10.4+）
+
+## 运行方式
+
+- **项目端口**：后端 `8080`、前端开发服务器 `5173`、Docker Compose 统一入口 `80`
+- **后端启动命令**：
+  ```powershell
+  cd backend
+  .\mvnw.cmd spring-boot:run
+  # 或使用已安装的 Maven：mvn spring-boot:run
+  # 或打包可执行 JAR 运行：
+  .\mvnw.cmd clean package -DskipTests
+  java -jar target/personal-blog-backend.jar
+  ```
+- **前端启动命令**：
+  ```powershell
+  cd frontend
+  pnpm install --frozen-lockfile && pnpm dev
+  # 也可使用 npm：npm install && npm run dev
+  ```
+- **Docker Compose 一键部署**（自动拉起 MySQL 8 + Redis 7 + SpringBoot 后端 + Vue/Nginx 前端）：
+  ```powershell
+  # 可选：先复制环境变量示例按需修改密码与 JWT_SECRET
+  Copy-Item .env.example .env
+  docker compose up -d --build
+  ```
+  - 前端入口：`http://localhost`（Nginx 自动反代 `/api/`、`/uploads/`、`/swagger-ui`、`/v3/api-docs` 至后端）
+  - 后端直连：`http://localhost:8080`
+  - 在线接口文档（Swagger UI）：`http://localhost:8080/swagger-ui.html`（OpenAPI JSON：`/v3/api-docs`）
+  - Postman 接口集合：[docs/postman-collection.json](docs/postman-collection.json)
+
+## 小组成员
+
+| 姓名 | 学号 | 角色 | 贡献比例 |
+| --- | --- | --- | --- |
+| 曾润权 | 231124081 | 个人独立完成（组长） | 100% |
+
+## 核心功能与架构亮点
 
 ```text
-Vue 3 / TypeScript
-        │ JSON、Session、CSRF Token
+Vue 3 / TypeScript / Pinia / Axios (Vite 5173 / Nginx 80)
+        │  HTTP + JSON / Authorization: Bearer <JWT>
         ▼
-Servlet → Service → DAO / JDBC → MySQL
+SpringBoot 2.7.18 (内嵌 Tomcat :8080)
+  ├── RequestLoggingFilter（全局请求日志 + X-Request-Id MDC）
+  ├── AuthInterceptor（JWT 验签 + 黑名单校验 + DB auth_version 实时撤权 + 双角色 RBAC）
+  ├── 8 个 @RestController（Auth / Home / Article / Category / Comment / Me / Media / Admin）
+  ├── Service 接口 + Impl（@Transactional 声明式事务 + Redis 缓存与无 Redis 自动降级）
+  └── MyBatis Mapper + XML（LEFT JOIN + ResultMap + 动态 SQL + 白名单列排序 + PageHelper）
+        ▼
+MySQL 8.0 / MariaDB 10.4+（6 张表 + 完整外键约束） & 本地持久化上传目录
 ```
 
-生产构建将前端资源合并到同一个 WAR；开发时使用 Vite 代理访问后端。
+- **双角色与全链路鉴权**：区分普通用户（`role = 0`）与管理员（`role = 1`）。未登录可浏览公开文章与分类；登录用户可发文章、管理草稿与个人资料、发表与删除本人评论、上传头像/图片/附件并下载受保护附件；管理员可访问 `/api/admin/**` 管理全部用户、文章、分类与报表导出，禁用或删除账号会递增 `auth_version` 使旧 JWT 即时失效。
+- **完整业务与列表能力**：涵盖首页、文章、分类、评论、个人中心、媒体管理与管理后台；公开文章支持分类与关键词组合筛选；公开文章、后台文章、后台用户三页均支持前后端联动按列升序/降序切换（后端 `<choose>` 白名单映射防 SQL 注入）；分页统一使用 PageHelper 并带边界校验。
+- **三场景文件上传与双格式报表导出**：基于 Spring `MultipartFile` + `@RequestParam` 实现（1）头像单文件上传、（2）单图片/单附件上传、（3）多图片/多附件批量上传（最多 10 个，支持失败补偿）；受保护附件通过 JWT + Axios Blob 登录下载并返回 RFC 5987 中文原始文件名；管理后台支持 **CSV（UTF-8 BOM + 公式首字符防护）** 与 **Excel（`.xlsx`，Apache POI `XSSFWorkbook`）** 双格式导出。
+- **安全与工程规范**：全量 MyBatis `#{} ` 参数绑定（零 `${}`）、Spring `BCryptPasswordEncoder` 密码加密、纯文本 `HtmlUtils.htmlEscape` 与富文本 OWASP Sanitizer + 前端 `DOMPurify` 双重 XSS 防护、JWT Bearer 天然防 CSRF、CORS 显式白名单、`ErrorCode` 全局错误码、SLF4J 分级日志、无 Redis 自动降级回退（无本地 Redis 环境也可零报错运行）；全部业务服务采用 **Service 构造器依赖注入** 与接口/实现分离，便于单测替换与容器托管。
+- **仓库洁净规范**：`.gitignore` 明确排除 `node_modules/`、`target/`、`dist/`、`frontend/dist/`、`.idea/`、`*.iml`、`*.class`、`*.log`、`*.docx`、本地敏感配置（`application-local.yml`、`db.properties`、`.env`）及运行时上传目录 `docs/uploads/`，确保仅提交源码、SQL 脚本与工程文档。
 
-## 项目结构与环境
+## 数据库说明
+
+根目录提供规范化初始化脚本 [database.sql](database.sql)，兼容 **MySQL 8.0** 与 **MariaDB 10.4+**：
+
+1. **建库与 6 张表（含完整外键与约束）**：`user`、`category`、`article`、`comment`、`media_asset`、`media_reference`。
+2. **初始测试数据**：共 **17 条**（3 名用户、4 个分类、5 篇文章、5 条评论），用户密码全部经 BCrypt（成本因子 12）加密存储。
+3. **导入方式**：
+   ```powershell
+   mysql -u root -p < database.sql
+   # 或进入 MySQL 客户端执行：SOURCE database.sql;
+   ```
+   > 若通过 `docker compose up -d --build` 启动，MySQL 容器首次初始化时会自动执行根目录 `database.sql`，无需手动导入。已有生产/历史数据库升级请勿重新执行初始化脚本，先查阅 [docs/migration-review.md](docs/migration-review.md)。
+
+初始化测试账号（仅限本地学习与评审，部署前请修改默认密码）：
+
+| 角色 | `role` 值 | 用户名 | 测试密码 |
+| --- | :---: | --- | --- |
+| 管理员 | `1` | `admin` | `admin123` |
+| 普通用户 | `0` | `zhangsan` | `user123` |
+| 普通用户 | `0` | `lisi` | `user123` |
+
+## 项目目录结构
 
 ```text
 personal-blog-system/
-├── backend/          # Servlet、Service、DAO、测试与 Maven Wrapper
-├── frontend/         # Vue 3、TypeScript、Vite、Pinia、Router
-├── scripts/          # Windows 开发启动脚本及脚本测试
-├── database/         # 数据库迁移
-├── docs/             # 架构、接口、工具链与维护指南
-└── init-database.sql # 新开发库初始化数据
+├── backend/                          # SpringBoot 2.7 后端工程（可执行 JAR）
+│   ├── Dockerfile                    # 后端多阶段构建镜像
+│   ├── pom.xml                       # Maven 依赖与 Java 11 编译目标配置
+│   └── src/main/
+│       ├── java/com/blog/
+│       │   ├── PersonalBlogApplication.java
+│       │   ├── common/               # 全局统一错误码（ErrorCode）
+│       │   ├── config/               # MVC/CORS、Redis、Media、BCrypt、OpenAPI 配置
+│       │   ├── controller/           # 8 个 RESTful @RestController
+│       │   ├── dto/                  # @Valid 请求参数校验对象
+│       │   ├── entity/               # 数据库实体类
+│       │   ├── exception/            # BusinessException 与 GlobalExceptionHandler
+│       │   ├── filter/               # RequestLoggingFilter（javax.servlet.Filter）
+│       │   ├── interceptor/          # AuthInterceptor（HandlerInterceptor）
+│       │   ├── mapper/               # 5 个 MyBatis @Mapper 接口
+│       │   ├── media/                # 媒体上传、存储解析、延迟清理与回填服务
+│       │   ├── security/             # JwtTokenProvider 与 JwtPrincipal
+│       │   ├── service/              # 业务 Service 接口与 impl 实现类（@Transactional）
+│       │   ├── util/                 # 导出/下载与辅助工具类
+│       │   └── vo/                   # 脱敏返回视图对象与 VoMapper
+│       └── resources/
+│           ├── application.yml       # 主配置（环境变量外部化）
+│           ├── application-dev.yml   # 开发环境 Profile
+│           ├── application-prod.yml  # 生产/Docker 环境 Profile
+│           ├── logback-spring.xml    # SLF4J + Logback 日志配置
+│           └── mapper/*.xml          # 5 份 MyBatis XML 映射文件
+├── frontend/                         # Vue 3 + TypeScript + Vite 前端工程
+│   ├── Dockerfile                    # 前端构建 + Nginx 运行镜像
+│   ├── nginx.conf                    # 静态资源托管与 /api、/uploads 反向代理
+│   ├── package.json
+│   ├── vite.config.ts
+│   └── src/
+│       ├── api/                      # Axios 封装、JWT 拦截器、Blob 下载与接口模块
+│       ├── components/               # 公共组件与 TipTap 富文本编辑器
+│       ├── router/                   # Vue Router 4 与双角色权限守卫
+│       ├── stores/                   # Pinia 会话与 Toast 状态管理
+│       ├── styles/                   # 全局与设计令牌样式（tokens.css）
+│       ├── utils/                    # 下载文件名解析与分页辅助工具
+│       └── views/                    # 公开页、认证页、用户中心与管理后台视图
+├── database/migrations/              # 历史库增量迁移 SQL
+├── docs/                             # API 文档、Postman 集合与运维手册
+│   ├── api.md                        # RESTful API 接口说明
+│   ├── postman-collection.json       # Postman v2.1 全量接口测试集合
+│   ├── architecture.md               # 系统架构说明
+│   └── media-lifecycle-runbook.md    # 媒体资产运维与清理手册
+├── database.sql                      # 根目录标准建库与加密测试数据脚本
+├── docker-compose.yml                # MySQL + Redis + Backend + Frontend 一键编排
+├── .env.example                      # 脱敏环境变量模板
+├── .gitignore                        # 排除构建产物、依赖、IDE 配置与上传目录
+└── README.md
 ```
 
-| 环境 | 要求 |
-| --- | --- |
-| Java | JDK 21 用于开发、测试和运行；Java 11 为编译目标 |
-| Servlet 容器 | 外部 Tomcat 9（Servlet 4 / `javax.servlet`） |
-| Maven | 使用 `backend` 中的 Maven Wrapper |
-| 前端 | Node.js、pnpm；pnpm 版本见 `frontend/package.json` 的 `packageManager` |
-| 数据库 | MySQL 8；MariaDB 使用说明见[兼容性文档](docs/xampp-media-cleanup-fix.md) |
-| 命令行启动脚本 | Windows PowerShell 5.1 或 PowerShell 7 |
+## 环境变量与本地校验
 
-## 开始使用
+后端支持全部敏感配置环境变量外部化（详见 [application.yml](backend/src/main/resources/application.yml) 与 [.env.example](.env.example)）：
 
-以下相对路径均以本仓库根目录为基准。
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DB_URL` | `jdbc:mysql://localhost:3306/personal_blog?...` | JDBC 数据库连接地址 |
+| `DB_USERNAME` / `DB_PASSWORD` | `root` / 空 | 数据库账号与密码（严禁在代码中硬编码） |
+| `REDIS_HOST` / `REDIS_PORT` | `localhost` / `6379` | Redis 地址（本地无 Redis 时自动降级至内存实现） |
+| `JWT_SECRET` | 开发占位密钥 | JWT 签名密钥（生产环境须替换为 ≥32 字节强密钥） |
+| `CORS_ALLOWED_ORIGINS` | 本地前端白名单 | 允许跨域的 Origin 白名单（禁止使用 `*`） |
+| `BLOG_UPLOAD_DIR` | 默认源码目录 `docs/uploads` | 上传持久化目录（容器/外部部署必须显式指定） |
+| `BLOG_MEDIA_CLEANUP_ENABLED` | `false` | 后台孤立媒体清理开关（默认关闭保护真实数据） |
 
-1. **准备数据库。** 仅在新建开发库时使用 [init-database.sql](init-database.sql)。在项目根目录启动 `mysql -u root -p`，进入 MySQL 客户端后执行 `SOURCE init-database.sql;`。已有数据库先阅读[升级与兼容说明](docs/migration-review.md)，不要重新初始化。
-2. **配置连接。** 将 [db.properties.example](backend/src/main/resources/db.properties.example) 复制为同目录的 `db.properties`，填写自己的数据库连接。真实配置被 Git 忽略。
-3. **构建并启动后端。** 按[工具链指南](docs/java-maven-toolchain.md)设置 JDK 21 和 Tomcat 9 路径，依次安装前端依赖、构建前端、运行 `mvnw.cmd package`，最后执行 `scripts/dev-backend.ps1`。脚本不会自动构建。
-4. **访问应用。** 默认地址为 `http://localhost:8080/personal_blog_system_war_exploded/`。IDEA 配置、仅检查环境的 `-Check` 用法和端口排错也见工具链指南。
-
-编辑器会根据当前文章地址加载内容。修改后切换文章或离开页面时，浏览器会询问是否丢弃未保存内容；取消后仍留在当前编辑内容。图片或附件上传完成前不能保存，刷新或关闭页面时也会提示尚未保存的修改。
-
-如需前端热更新，在另一个终端从项目根目录执行：
+本地自动化校验命令：
 
 ```powershell
-cd frontend
-pnpm dev
+# 1. 后端单元测试与可执行 JAR 打包（在 backend/ 目录下，建议使用 JDK 21）
+.\mvnw.cmd test "-Dblog.test.media.database=false"
+.\mvnw.cmd clean package -DskipTests
+
+# 2. 前端静态检查、类型检查、单元测试与生产构建（在 frontend/ 目录下）
+pnpm lint
+pnpm exec vue-tsc --noEmit -p tsconfig.app.json
+pnpm test
+pnpm build
 ```
-
-访问 Vite 输出的地址。开发代理固定连接后端 8080 端口，并使用上述应用上下文；后端仍需先启动。IDEA 与命令行不要同时占用 8080。
-
-初始化数据提供以下**仅限本地学习**的账号，部署前必须修改默认密码：
-
-| 角色 | 用户名 | 密码 |
-| --- | --- | --- |
-| 管理员 | `admin` | `admin123` |
-| 普通用户 | `zhangsan` | `user123` |
-| 普通用户 | `lisi` | `user123` |
-
-## 数据与开发约定
-
-- 上传文件默认存于项目内的 `docs/uploads/image/` 和 `docs/uploads/file/`，不随 WAR 重建而删除。部署到源码目录之外时，必须通过 `BLOG_UPLOAD_DIR` 或 `-Dblog.upload.dir` 指定持久化目录；JVM 参数优先。附件需要登录下载，并以安全处理后的原始文件名作为建议下载名。
-- 媒体清理涉及真实数据。开发启动脚本强制关闭清理器；其他启动方式在备份、迁移及回填核对完成前也应关闭。详细配置和操作见[媒体运行手册](docs/media-lifecycle-runbook.md)。
-- 密码使用 BCrypt；旧 MD5 账号登录成功后会自动升级。写接口使用 Session 权限和 CSRF 校验。
-- DAO 和 DBUtil 使用统一数据库错误日志，保留操作上下文与异常堆栈；Service 构造器依赖注入用于替换依赖和测试。
-- 应提交脚本源码、测试、`backend/.mvn/jvm.config` 和项目文档。不提交 `.idea/`、`target/`、`*.class`、`frontend/dist/`、真实数据库配置、备份及 `docs/uploads/`；历史 `src/main/webapp/uploads/` 也继续忽略。
-- 本地 WAR 会包含本地数据库配置，不应直接作为公开下载产物分发；部署凭据需按目标环境管理。
-
-## 测试与文档
-
-前端在 `frontend` 目录执行 `pnpm lint`、`pnpm test`；后端在 `backend` 目录使用 JDK 21 执行 `mvnw.cmd test`。`mvnw.cmd package` 自身也会运行测试。完整 CRUD E2E 和数据库兼容测试须使用独立测试库，不能把单元测试通过视为完成部署验收。
-
-| 文档 | 内容 |
-| --- | --- |
-| [工具链指南](docs/java-maven-toolchain.md) | 环境、构建、启动、IDEA、编码与测试 |
-| [架构说明](docs/architecture.md) | 模块边界、会话、安全与存储设计 |
-| [API 文档](docs/api.md) | 请求、响应及接口约定 |
-| [升级与兼容说明](docs/migration-review.md) | 已有数据库、旧 URL 与历史上传文件升级 |
-| [媒体运行手册](docs/media-lifecycle-runbook.md) | 备份、回填、清理配置与维护验收 |
-| [数据库兼容性说明](docs/xampp-media-cleanup-fix.md) | MySQL / MariaDB 的清理认领与兼容测试 |
-| [附件下载验证指南](docs/attachment-download-verification.md) | 下载文件名、权限与内容一致性验证 |
-
-文档描述当前用法；后续更新应修改对应章节，避免在 README 追加临时排错过程或重复验收记录。
 
 ## 许可证
 
-[MIT License](LICENSE)。
+[MIT License](LICENSE)

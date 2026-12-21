@@ -1,0 +1,795 @@
+{
+  "info": {
+    "_postman_id": "23112408-1000-4000-8000-202612210001",
+    "name": "个人博客系统 RESTful API（SpringBoot + JWT）",
+    "description": "JavaEE 课程期末项目（personal-blog-system）完整 Postman v2.1 接口集合。\n\n使用说明：\n1. 启动后端（默认 http://localhost:8080）或通过 Docker Compose 启动（http://localhost）。\n2. 运行「认证接口 / 普通用户登录」与「认证接口 / 管理员登录」，测试脚本会自动写入环境变量 `token` 与 `adminToken`。\n3. 公开接口无需令牌；普通用户接口自动继承集合级 `Bearer {{token}}`；后台管理接口均使用 `Bearer {{adminToken}}`。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "adminToken", "value": "", "type": "string" },
+    { "key": "articleId", "value": "1", "type": "string" },
+    { "key": "categoryId", "value": "1", "type": "string" },
+    { "key": "commentId", "value": "1", "type": "string" },
+    { "key": "userId", "value": "2", "type": "string" },
+    { "key": "attachmentName", "value": "example-uuid.txt", "type": "string" },
+    { "key": "publicImagePath", "value": "images/example-uuid.png", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. 认证接口 (/api/auth)",
+      "description": "用户注册、用户名唯一性检查、JWT 登录签发、会话查询与注销黑名单。",
+      "item": [
+        {
+          "name": "查询当前会话状态（匿名或携带 Bearer）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/session",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "session"]
+            },
+            "description": "匿名请求返回 authenticated=false 与显式 user=null；携带有效 JWT 时返回最新数据库用户信息。"
+          }
+        },
+        {
+          "name": "检查用户名可用性",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/check-username?username=new_blogger",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "check-username"],
+              "query": [
+                { "key": "username", "value": "new_blogger", "description": "待校验的用户名" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "用户注册",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"demo_user_01\",\n  \"password\": \"user1234\",\n  \"nickname\": \"演示博主\",\n  \"email\": \"demo01@example.com\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "普通用户登录（签发 JWT 并自动保存 token）",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('登录返回 200 且包含 JWT token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.token).to.be.a('string').and.not.empty;",
+                  "  pm.collectionVariables.set('token', json.data.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"zhangsan\",\n  \"password\": \"user123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "管理员登录（签发 JWT 并自动保存 adminToken）",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('管理员登录返回 200 且 role=1', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.user.role).to.eql(1);",
+                  "  pm.collectionVariables.set('adminToken', json.data.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"admin123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "用户注销（拉黑当前 JWT 令牌）",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "logout"]
+            },
+            "description": "将当前 Bearer Token 写入 Redis/内存降级黑名单，后续携带同令牌访问受保护接口立即返回 401。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. 首页与公开分类 (/api/home, /api/categories)",
+      "description": "公开阅读端首页聚合数据与仅计入已发布文章口径（10.19）的分类接口。",
+      "item": [
+        {
+          "name": "获取公开首页聚合数据",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/home",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "home"]
+            }
+          }
+        },
+        {
+          "name": "获取公开分类列表（仅统计已发布文章）",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "categories"]
+            }
+          }
+        },
+        {
+          "name": "按 ID 查询公开分类详情",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/categories/{{categoryId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "categories", "{{categoryId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. 文章接口 (/api/articles)",
+      "description": "公开组合筛选（10.20）、白名单列排序、PageHelper 分页（10.15）以及登录用户文章 CRUD。",
+      "item": [
+        {
+          "name": "分页查询公开已发布文章（支持组合筛选与列排序）",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/articles?page=1&pageSize=8&category=1&q=SpringBoot&sortBy=createTime&sortOrder=desc",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "articles"],
+              "query": [
+                { "key": "page", "value": "1", "description": "页码（1–100000）" },
+                { "key": "pageSize", "value": "8", "description": "每页条数（1–100）" },
+                { "key": "category", "value": "1", "description": "分类 ID，可与关键词组合生效" },
+                { "key": "q", "value": "SpringBoot", "description": "标题/摘要模糊搜索关键词" },
+                { "key": "sortBy", "value": "createTime", "description": "白名单排序列：createTime/viewCount/title/updateTime/commentCount" },
+                { "key": "sortOrder", "value": "desc", "description": "排序方向：asc/desc" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "查询文章详情与评论列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/articles/{{articleId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "articles", "{{articleId}}"]
+            },
+            "description": "草稿文章仅作者本人或管理员可见，其他访问者统一返回 404。"
+          }
+        },
+        {
+          "name": "创建新文章或草稿",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  var json = pm.response.json();",
+                  "  if (json.data && json.data.id) {",
+                  "    pm.collectionVariables.set('articleId', String(json.data.id));",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Postman 联调测试文章\",\n  \"content\": \"<p>这是一篇通过 Postman 创建的测试文章，支持富文本白名单清洗。</p>\",\n  \"summary\": \"通过 Postman 创建的测试文章摘要\",\n  \"coverImage\": \"\",\n  \"categoryId\": 1,\n  \"status\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/articles",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "articles"]
+            }
+          }
+        },
+        {
+          "name": "更新指定文章",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Postman 联调测试文章（已更新）\",\n  \"content\": \"<p>更新后的正文内容。</p>\",\n  \"summary\": \"更新后的摘要\",\n  \"coverImage\": \"\",\n  \"categoryId\": 1,\n  \"status\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/articles/{{articleId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "articles", "{{articleId}}"]
+            }
+          }
+        },
+        {
+          "name": "删除指定文章",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/articles/{{articleId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "articles", "{{articleId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. 评论接口 (/api/articles/{id}/comments, /api/comments)",
+      "description": "文章评论查询、发表与删除（遵守 10.14 草稿禁止评论与防探测策略）。",
+      "item": [
+        {
+          "name": "查询文章评论列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/articles/{{articleId}}/comments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "articles", "{{articleId}}", "comments"]
+            }
+          }
+        },
+        {
+          "name": "发表文章评论",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"这篇技术总结条理很清晰！\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/articles/{{articleId}}/comments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "articles", "{{articleId}}", "comments"]
+            }
+          }
+        },
+        {
+          "name": "删除指定评论",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/comments/{{commentId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "comments", "{{commentId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. 个人中心 (/api/me)",
+      "description": "当前登录用户的个人资料、密码修改、个人文章分页与头像单文件上传。",
+      "item": [
+        {
+          "name": "获取当前用户资料",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "me"]
+            }
+          }
+        },
+        {
+          "name": "更新个人资料",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"张三\",\n  \"email\": \"zhangsan@example.com\",\n  \"bio\": \"热爱 JavaEE 与全栈工程实践\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "me"]
+            }
+          }
+        },
+        {
+          "name": "修改当前用户密码",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"oldPassword\": \"user123\",\n  \"newPassword\": \"user123456\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/me/password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "me", "password"]
+            }
+          }
+        },
+        {
+          "name": "查询我的文章列表（含草稿与已发布）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/me/articles?page=1&pageSize=10&sortBy=updateTime&sortOrder=desc",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "me", "articles"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "10" },
+                { "key": "status", "value": "", "disabled": true, "description": "0=草稿，1=已发布" },
+                { "key": "q", "value": "", "disabled": true, "description": "标题/摘要搜索关键词" },
+                { "key": "sortBy", "value": "updateTime" },
+                { "key": "sortOrder", "value": "desc" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "上传并替换用户头像（单文件 MultipartFile）",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": "", "description": "JPG/PNG/GIF/WebP 头像图片，≤5MB" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/me/avatar",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "me", "avatar"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. 媒体上传与下载 (/api/uploads, /api/files, /uploads)",
+      "description": "覆盖单图片/单附件上传、多图片/多附件批量上传、附件登录下载与公开图片访问。",
+      "item": [
+        {
+          "name": "上传单张文章图片",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": "", "description": "JPG/PNG/GIF/WebP 图片，≤5MB" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/uploads/images",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "uploads", "images"]
+            }
+          }
+        },
+        {
+          "name": "上传单个附件文件",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  var json = pm.response.json();",
+                  "  if (json.data && json.data.url) {",
+                  "    var match = json.data.url.match(/\\/api\\/files\\/([^/]+)\\/download$/);",
+                  "    if (match) pm.collectionVariables.set('attachmentName', match[1]);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": "", "description": "允许的附件类型，≤10MB" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/uploads/files",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "uploads", "files"]
+            }
+          }
+        },
+        {
+          "name": "批量上传多张文章图片（最多 10 个）",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "files", "type": "file", "src": "", "description": "批量图片文件 1" },
+                { "key": "files", "type": "file", "src": "", "description": "批量图片文件 2" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/uploads/images/batch",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "uploads", "images", "batch"]
+            }
+          }
+        },
+        {
+          "name": "批量上传多个附件文件（最多 10 个）",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "files", "type": "file", "src": "", "description": "批量附件文件 1" },
+                { "key": "files", "type": "file", "src": "", "description": "批量附件文件 2" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/uploads/files/batch",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "uploads", "files", "batch"]
+            }
+          }
+        },
+        {
+          "name": "登录下载受管附件（返回 RFC 5987 原始文件名）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/files/{{attachmentName}}/download",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "files", "{{attachmentName}}", "download"]
+            }
+          }
+        },
+        {
+          "name": "公开访问头像或文章图片",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/uploads/{{publicImagePath}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["uploads", "{{publicImagePath}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. 后台管理接口 (/api/admin，仅管理员 role=1)",
+      "description": "全部后台接口独立采用 `Bearer {{adminToken}}`；普通用户访问返回 403 ADMIN_REQUIRED。",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          { "key": "token", "value": "{{adminToken}}", "type": "string" }
+        ]
+      },
+      "item": [
+        {
+          "name": "获取后台仪表盘统计",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/dashboard",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "dashboard"]
+            }
+          }
+        },
+        {
+          "name": "分页查询后台用户列表（支持筛选与列排序）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/users?page=1&pageSize=15&sortBy=createTime&sortOrder=desc",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "users"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "15" },
+                { "key": "q", "value": "", "disabled": true, "description": "用户名/昵称/邮箱关键词" },
+                { "key": "role", "value": "", "disabled": true, "description": "0=普通用户，1=管理员" },
+                { "key": "status", "value": "", "disabled": true, "description": "0=禁用，1=启用" },
+                { "key": "sortBy", "value": "createTime", "description": "id/username/nickname/role/status/createTime" },
+                { "key": "sortOrder", "value": "desc" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "启用或禁用指定用户（实时递增 auth_version 撤权）",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/users/{{userId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "users", "{{userId}}", "status"]
+            }
+          }
+        },
+        {
+          "name": "删除指定用户",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "users", "{{userId}}"]
+            }
+          }
+        },
+        {
+          "name": "分页查询后台文章列表（支持筛选与列排序）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/articles?page=1&pageSize=15&sortBy=createTime&sortOrder=desc",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "articles"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "15" },
+                { "key": "status", "value": "", "disabled": true, "description": "0=草稿，1=已发布" },
+                { "key": "category", "value": "", "disabled": true },
+                { "key": "userId", "value": "", "disabled": true, "description": "作者用户 ID" },
+                { "key": "q", "value": "", "disabled": true },
+                { "key": "sortBy", "value": "createTime", "description": "id/title/viewCount/status/createTime/updateTime/commentCount" },
+                { "key": "sortOrder", "value": "desc" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "后台删除单篇文章",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/articles/{{articleId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "articles", "{{articleId}}"]
+            }
+          }
+        },
+        {
+          "name": "批量删除文章（返回真实受影响行数 10.16）",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": [101, 102]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/articles/batch-delete",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "articles", "batch-delete"]
+            }
+          }
+        },
+        {
+          "name": "导出全量文章为 CSV（UTF-8 BOM + 公式防护 10.8）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/articles/export?format=csv",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "articles", "export"],
+              "query": [
+                { "key": "format", "value": "csv", "description": "csv 或 xlsx" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "导出全量文章为 Excel (.xlsx)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/articles/export/excel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "articles", "export", "excel"]
+            }
+          }
+        },
+        {
+          "name": "获取后台分类列表（含草稿全量口径 10.19）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "categories"]
+            }
+          }
+        },
+        {
+          "name": "新建文章分类",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"云原生实践\",\n  \"description\": \"Docker、Kubernetes 与容器化运维记录\",\n  \"sortOrder\": 5\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "categories"]
+            }
+          }
+        },
+        {
+          "name": "更新文章分类",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"技术分享\",\n  \"description\": \"编程技术、SpringBoot 与全栈框架实践文章\",\n  \"sortOrder\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/categories/{{categoryId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "categories", "{{categoryId}}"]
+            }
+          }
+        },
+        {
+          "name": "删除文章分类",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/categories/{{categoryId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "admin", "categories", "{{categoryId}}"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

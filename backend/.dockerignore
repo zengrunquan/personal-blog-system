@@ -1,0 +1,8 @@
+target/
+.idea/
+*.iml
+*.log
+logs/
+src/main/resources/db.properties
+src/main/resources/application-local.yml
+src/main/resources/application-local.properties
