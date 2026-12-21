@@ -1,46 +1,17 @@
 package com.blog.media.service;
 
-import com.blog.media.dao.MediaDao;
-import com.blog.media.dao.MediaDaoImpl;
-import com.blog.media.model.MediaType;
-import com.blog.util.JdbcTransactionManager;
-import com.blog.util.TransactionManager;
-import com.blog.util.UploadFileDownloadUtil;
+/**
+ * 附件下载文件名解析服务接口。
+ * <p>
+ * 仅查询媒体元数据表并对原始上传文件名做响应头安全清洗，不参与物理路径解析。
+ */
+public interface AttachmentDownloadNameService {
 
-import java.util.Objects;
-
-/** 附件下载名查询服务；只读取元数据，避免文件输出期间持有数据库事务。 */
-public class AttachmentDownloadNameService {
-
-    private final MediaDao mediaDao;
-    private final TransactionManager transactionManager;
-
-    public AttachmentDownloadNameService() {
-        this(new MediaDaoImpl(), new JdbcTransactionManager());
-    }
-
-    public AttachmentDownloadNameService(
-            MediaDao mediaDao,
-            TransactionManager transactionManager
-    ) {
-        this.mediaDao = Objects.requireNonNull(mediaDao, "mediaDao 不能为空");
-        this.transactionManager = Objects.requireNonNull(
-                transactionManager,
-                "transactionManager 不能为空"
-        );
-    }
-
-    public String resolveDownloadName(String canonicalUrlFileName) {
-        String originalName = transactionManager.inTransaction(connection ->
-                mediaDao.findOriginalName(
-                        connection,
-                        MediaType.ATTACHMENT,
-                        canonicalUrlFileName
-                ).orElse(null)
-        );
-        return UploadFileDownloadUtil.sanitizeDownloadName(
-                originalName,
-                canonicalUrlFileName
-        );
-    }
+    /**
+     * 按规范化 URL 文件名解析安全的附件下载建议名。
+     *
+     * @param canonicalUrlFileName 去除物理前缀后的对外 UUID 文件名
+     * @return 已清洗的安全下载文件名（元数据缺失时回退为 {@code canonicalUrlFileName}）
+     */
+    String resolveDownloadName(String canonicalUrlFileName);
 }

@@ -7,6 +7,8 @@ import com.blog.media.storage.LocalMediaFileStore;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 
 import javax.servlet.http.Part;
 import java.io.IOException;
@@ -16,6 +18,7 @@ import java.nio.file.Path;
 import java.util.stream.Stream;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -25,10 +28,61 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/**
+ * 本地媒体文件存储测试（覆盖 Spring MultipartFile 与原子移动落盘安全边界）。
+ */
 public class LocalMediaFileStoreTest {
 
     @Rule
     public final TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    @Test
+    public void shouldStoreMultipartImageAndAttachmentAtomically() throws Exception {
+        Path root = temporaryFolder.newFolder("uploads-mp").toPath();
+        LocalMediaFileStore store = new LocalMediaFileStore(root);
+        byte[] imageBytes = "png-binary-content".getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile imageFile = new MockMultipartFile(
+                "file", "封面.png", "image/png", imageBytes
+        );
+
+        StoredMedia storedImage = store.store(imageFile, MediaType.ARTICLE_IMAGE);
+        assertTrue(storedImage.getStorageName().startsWith("image_"));
+        assertEquals("封面.png", storedImage.getOriginalName());
+        assertArrayEquals(imageBytes, Files.readAllBytes(storedImage.getPath()));
+
+        byte[] pdfBytes = "%PDF-1.7 sample".getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile attachmentFile = new MockMultipartFile(
+                "file", "C:\\fakepath\\课程资料.pdf", "application/pdf", pdfBytes
+        );
+        StoredMedia storedAttachment = store.store(attachmentFile, MediaType.ATTACHMENT);
+        assertTrue(storedAttachment.getStorageName().startsWith("file_"));
+        assertEquals("课程资料.pdf", storedAttachment.getOriginalName());
+        assertArrayEquals(pdfBytes, Files.readAllBytes(storedAttachment.getPath()));
+    }
+
+    @Test
+    public void shouldRejectInvalidMultipartFileAndCleanTemporaryOnStreamFailure() throws Exception {
+        Path root = temporaryFolder.newFolder("uploads-err").toPath();
+        LocalMediaFileStore store = new LocalMediaFileStore(root);
+
+        MockMultipartFile empty = new MockMultipartFile("file", "empty.png", "image/png", new byte[0]);
+        assertThrows(IllegalArgumentException.class, () -> store.store(empty, MediaType.AVATAR));
+
+        MockMultipartFile badMime = new MockMultipartFile("file", "a.exe", "application/octet-stream", new byte[]{1, 2});
+        assertThrows(IllegalArgumentException.class, () -> store.store(badMime, MediaType.ARTICLE_IMAGE));
+
+        MultipartFile failingFile = mock(MultipartFile.class);
+        when(failingFile.isEmpty()).thenReturn(false);
+        when(failingFile.getContentType()).thenReturn("image/png");
+        when(failingFile.getSize()).thenReturn(10L);
+        when(failingFile.getOriginalFilename()).thenReturn("broken.png");
+        when(failingFile.getInputStream()).thenThrow(new IOException("simulated stream failure"));
+
+        assertThrows(IOException.class, () -> store.store(failingFile, MediaType.ARTICLE_IMAGE));
+        try (Stream<Path> files = Files.list(root.resolve("image"))) {
+            assertFalse(files.findAny().isPresent());
+        }
+    }
 
     @Test
     public void shouldWriteToTypeDirectoryAndMoveAwayTemporaryFile() throws Exception {

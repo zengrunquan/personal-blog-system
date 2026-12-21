@@ -2,18 +2,22 @@ package com.blog.api.servlet;
 
 import com.blog.entity.User;
 import com.blog.service.CommentService;
-import com.blog.service.impl.CommentServiceImpl;
 
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Map;
+import java.util.Objects;
 
 @WebServlet("/api/comments/*")
 public class CommentsApiServlet extends BaseApiServlet {
 
-    private final CommentService commentService = new CommentServiceImpl();
+    private final CommentService commentService;
+
+    CommentsApiServlet(CommentService commentService) {
+        this.commentService = Objects.requireNonNull(commentService, "commentService 不能为空");
+    }
 
     @Override
     protected void doDelete(HttpServletRequest request, HttpServletResponse response) throws IOException {

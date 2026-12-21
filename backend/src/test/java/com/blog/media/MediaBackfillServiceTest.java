@@ -1,19 +1,24 @@
 package com.blog.media;
 
-import com.blog.media.dao.MediaDao;
-import com.blog.media.maintenance.ArticleMediaSource;
+import com.blog.entity.Article;
+import com.blog.entity.User;
+import com.blog.mapper.ArticleMapper;
+import com.blog.mapper.MediaMapper;
+import com.blog.mapper.UserMapper;
+import com.blog.media.maintenance.MediaBackfillService;
+import com.blog.media.maintenance.MediaBackfillServiceImpl;
+import com.blog.media.maintenance.MediaBackfillTransactionServiceImpl;
 import com.blog.media.model.ManagedMediaKey;
 import com.blog.media.model.MediaAsset;
+import com.blog.media.model.MediaReference;
 import com.blog.media.model.MediaReferenceType;
 import com.blog.media.model.MediaStatus;
 import com.blog.media.model.MediaType;
-import com.blog.media.maintenance.MediaBackfillSourceDao;
-import com.blog.media.maintenance.MediaBackfillService;
-import com.blog.media.maintenance.UserMediaSource;
-import com.blog.util.TransactionManager;
+import com.blog.media.service.MediaReferenceServiceImpl;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -23,18 +28,20 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+/**
+ * 历史媒体回填服务测试（已切换至 MyBatis Mapper + Spring 事务协作 + 10.12 query/fragment 兼容）。
+ */
 public class MediaBackfillServiceTest {
 
     @Rule
@@ -43,12 +50,13 @@ public class MediaBackfillServiceTest {
     @Test
     public void dryRunShouldScanReferencesWithoutWritingDatabaseOrFiles() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = mock(MediaBackfillSourceDao.class);
-        when(source.loadUsers(any())).thenReturn(Collections.singletonList(userWithMissingAvatar()));
-        when(source.loadArticles(any())).thenReturn(Collections.singletonList(articleWithReferences()));
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        UserMapper userMapper = mock(UserMapper.class);
+        ArticleMapper articleMapper = mock(ArticleMapper.class);
+        when(userMapper.selectAllForBackfill()).thenReturn(Collections.singletonList(userWithMissingAvatar()));
+        when(articleMapper.selectAllForBackfill()).thenReturn(Collections.singletonList(articleWithReferences()));
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
 
-        MediaBackfillService service = service(root, source, mediaDao);
+        MediaBackfillService service = service(root, userMapper, articleMapper, mediaMapper);
         MediaBackfillService.BackfillReport report = service.run(false);
 
         assertEquals(2, report.getFilesScanned());
@@ -57,44 +65,43 @@ public class MediaBackfillServiceTest {
         assertEquals(0, report.getProtectedAssets());
         assertEquals(3, report.getReferencesCreated());
         assertEquals(1, report.getManualReview());
-        assertEquals(source.getClass().getSimpleName(), report.getSourceSummary());
-        assertEquals(0, mediaDao.insertCalls);
-        assertEquals(0, mediaDao.referenceCalls);
+        assertEquals(0, mediaMapper.insertCalls);
+        assertEquals(0, mediaMapper.referenceInsertCalls);
         assertTrue(Files.exists(root.resolve("image/image_image-a.png")));
     }
 
     @Test
     public void applyShouldCreateMetadataAndReferencesWithoutMovingFiles() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = mock(MediaBackfillSourceDao.class);
-        when(source.loadUsers(any())).thenReturn(Collections.singletonList(userWithMissingAvatar()));
-        when(source.loadArticles(any())).thenReturn(Collections.singletonList(articleWithReferences()));
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        UserMapper userMapper = mock(UserMapper.class);
+        ArticleMapper articleMapper = mock(ArticleMapper.class);
+        when(userMapper.selectAllForBackfill()).thenReturn(Collections.singletonList(userWithMissingAvatar()));
+        when(articleMapper.selectAllForBackfill()).thenReturn(Collections.singletonList(articleWithReferences()));
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
 
         MediaBackfillService.BackfillReport report = service(
-                root, source, mediaDao
+                root, userMapper, articleMapper, mediaMapper
         ).run(true);
 
-        assertEquals(3, mediaDao.insertCalls);
-        assertEquals(2, mediaDao.referenceCalls);
+        assertEquals(3, mediaMapper.insertCalls);
+        assertEquals(2, mediaMapper.referenceInsertCalls);
         assertEquals(3, report.getReferencesCreated());
         assertEquals(1, report.getManualReview());
         assertTrue(Files.exists(root.resolve("file/file_doc.pdf")));
-        assertEquals(MediaStatus.ACTIVE, mediaDao.statuses.get("image-a.png"));
-        assertEquals(MediaStatus.ACTIVE, mediaDao.statuses.get("doc.pdf"));
-        assertEquals(MediaStatus.MISSING_BINARY, mediaDao.statuses.get("avatar-missing.png"));
+        assertEquals(MediaStatus.ACTIVE, mediaMapper.statuses.get("image-a.png"));
+        assertEquals(MediaStatus.ACTIVE, mediaMapper.statuses.get("doc.pdf"));
+        assertEquals(MediaStatus.MISSING_BINARY, mediaMapper.statuses.get("avatar-missing.png"));
     }
 
     @Test
     public void shouldReviewRecognizedPrefixWhenItIsInTheWrongDirectory() throws Exception {
         Path root = prepareFiles();
         Files.write(root.resolve("file/image-in-file.png"), new byte[]{7, 8, 9});
-        MediaBackfillSourceDao source = mock(MediaBackfillSourceDao.class);
-        when(source.loadUsers(any())).thenReturn(Collections.emptyList());
-        when(source.loadArticles(any())).thenReturn(Collections.emptyList());
+        UserMapper userMapper = emptyUsers();
+        ArticleMapper articleMapper = emptyArticles();
 
         MediaBackfillService.BackfillReport report = service(
-                root, source, new FakeMediaDao()
+                root, userMapper, articleMapper, new FakeMediaMapper()
         ).run(false);
 
         assertEquals(3, report.getFilesScanned());
@@ -103,39 +110,31 @@ public class MediaBackfillServiceTest {
     }
 
     @Test
-    public void applyShouldKeepAvatarReferencedByArticleContent() throws Exception {
+    public void applyShouldKeepAvatarReferencedByArticleContentAndNormalizeQueryUrls() throws Exception {
         Path root = prepareFiles();
         Files.write(root.resolve("image/avatar_avatar-a.png"), new byte[]{10, 11, 12});
-        MediaBackfillSourceDao source = mock(MediaBackfillSourceDao.class);
-        when(source.loadUsers(any())).thenReturn(Collections.emptyList());
-        when(source.loadArticles(any())).thenReturn(Collections.singletonList(
-                new ArticleMediaSource(
-                        10,
-                        "<img src=\"/uploads/avatars/avatar-a.png\">",
-                        null
-                )
-        ));
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        ArticleMapper articleMapper = singleArticle(
+                article(10, "<img src=\"/uploads/avatars/avatar-a.png?v=1#top\">", null)
+        );
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
 
         MediaBackfillService.BackfillReport report = service(
-                root, source, mediaDao
+                root, emptyUsers(), articleMapper, mediaMapper
         ).run(true);
 
         assertEquals(0, report.getManualReview());
         assertEquals(1, report.getReferencesCreated());
-        assertEquals(1, mediaDao.referenceCalls);
-        assertTrue(mediaDao.articleReferenceTypes.contains(
-                Collections.singleton(MediaReferenceType.ARTICLE_CONTENT)
-        ));
+        assertEquals(1, mediaMapper.referenceInsertCalls);
+        assertTrue(mediaMapper.insertedArticleTypes.contains(MediaReferenceType.ARTICLE_CONTENT));
     }
 
     @Test
     public void applyShouldReactivateMissingBinaryWhenPhysicalFileReturns() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = sourceWithArticle(
-                new ArticleMediaSource(10, "<img src=\"/uploads/images/image-a.png\">", null)
+        ArticleMapper articleMapper = singleArticle(
+                article(10, "<img src=\"/uploads/images/image-a.png?cache=1\">", null)
         );
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
         MediaAsset missing = existingAsset(
                 100L, MediaStatus.MISSING_BINARY, MediaType.ARTICLE_IMAGE, "image-a.png"
         );
@@ -143,22 +142,21 @@ public class MediaBackfillServiceTest {
         missing.setContentType(null);
         missing.setSizeBytes(null);
         missing.setSha256(null);
-        mediaDao.existing.put(new ManagedMediaKey(MediaType.ARTICLE_IMAGE, "image-a.png"), missing);
+        mediaMapper.putExisting(missing);
 
-        service(root, source, mediaDao).run(true);
+        service(root, emptyUsers(), articleMapper, mediaMapper).run(true);
 
-        assertEquals(1, mediaDao.insertCalls);
-        assertEquals(1, mediaDao.reconcileCalls);
+        assertEquals(1, mediaMapper.insertCalls);
+        assertEquals(1, mediaMapper.reconcileCalls);
         assertEquals(MediaStatus.ACTIVE, missing.getStatus());
         assertTrue(missing.getSha256() != null && !missing.getSha256().isEmpty());
-        assertEquals(1, mediaDao.referenceCalls);
+        assertEquals(1, mediaMapper.referenceInsertCalls);
     }
 
     @Test
     public void applyShouldKeepLegacyProtectedStateWhileFillingMissingMetadata() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = emptySource();
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
         MediaAsset protectedAsset = existingAsset(
                 101L, MediaStatus.LEGACY_PROTECTED, MediaType.ARTICLE_IMAGE, "image-a.png"
         );
@@ -166,80 +164,69 @@ public class MediaBackfillServiceTest {
         protectedAsset.setContentType(null);
         protectedAsset.setSizeBytes(null);
         protectedAsset.setSha256(null);
-        mediaDao.existing.put(
-                new ManagedMediaKey(MediaType.ARTICLE_IMAGE, "image-a.png"),
-                protectedAsset
-        );
+        mediaMapper.putExisting(protectedAsset);
 
-        service(root, source, mediaDao).run(true);
+        service(root, emptyUsers(), emptyArticles(), mediaMapper).run(true);
 
         assertEquals(MediaStatus.LEGACY_PROTECTED, protectedAsset.getStatus());
-        assertEquals(1, mediaDao.reconcileCalls);
-        assertTrue(mediaDao.lastFillOnlyMissing);
+        assertEquals(1, mediaMapper.reconcileCalls);
+        assertTrue(mediaMapper.lastFillOnlyMissing);
         assertTrue(protectedAsset.getSha256() != null && !protectedAsset.getSha256().isEmpty());
     }
 
     @Test
     public void applyShouldStopOnStorageNameConflictInsteadOfRepointingAsset() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = emptySource();
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
         MediaAsset existing = existingAsset(
                 102L, MediaStatus.MISSING_BINARY, MediaType.ARTICLE_IMAGE, "image-a.png"
         );
         existing.setStorageName("image_legacy-name.png");
-        mediaDao.existing.put(
-                new ManagedMediaKey(MediaType.ARTICLE_IMAGE, "image-a.png"),
-                existing
-        );
+        mediaMapper.putExisting(existing);
 
         assertThrows(
                 IllegalStateException.class,
-                () -> service(root, source, mediaDao).run(true)
+                () -> service(root, emptyUsers(), emptyArticles(), mediaMapper).run(true)
         );
-
-        assertEquals(0, mediaDao.reconcileCalls);
+        assertEquals(0, mediaMapper.reconcileCalls);
     }
 
     @Test
     public void applyShouldStopOnActiveHashConflict() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = sourceWithArticle(
-                new ArticleMediaSource(10, "<img src=\"/uploads/images/image-a.png\">", null)
+        ArticleMapper articleMapper = singleArticle(
+                article(10, "<img src=\"/uploads/images/image-a.png\">", null)
         );
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
         MediaAsset active = existingAsset(
                 102L, MediaStatus.ACTIVE, MediaType.ARTICLE_IMAGE, "image-a.png"
         );
         active.setSha256("hash-from-another-file");
-        mediaDao.existing.put(new ManagedMediaKey(MediaType.ARTICLE_IMAGE, "image-a.png"), active);
+        mediaMapper.putExisting(active);
 
         assertThrows(
                 IllegalStateException.class,
-                () -> service(root, source, mediaDao).run(true)
+                () -> service(root, emptyUsers(), articleMapper, mediaMapper).run(true)
         );
-
-        assertEquals(0, mediaDao.reconcileCalls);
-        assertEquals(0, mediaDao.referenceCalls);
+        assertEquals(0, mediaMapper.reconcileCalls);
+        assertEquals(0, mediaMapper.referenceInsertCalls);
     }
 
     @Test
     public void applyShouldStopWhenDeletedAssetReappears() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = emptySource();
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
         MediaAsset deleted = existingAsset(
                 103L, MediaStatus.DELETED, MediaType.ARTICLE_IMAGE, "image-a.png"
         );
-        mediaDao.existing.put(new ManagedMediaKey(MediaType.ARTICLE_IMAGE, "image-a.png"), deleted);
+        mediaMapper.putExisting(deleted);
 
         assertThrows(
                 IllegalStateException.class,
-                () -> service(root, source, mediaDao).run(true)
+                () -> service(root, emptyUsers(), emptyArticles(), mediaMapper).run(true)
         );
-
-        assertEquals(0, mediaDao.reconcileCalls);
-        assertEquals(0, mediaDao.insertCalls);
+        assertEquals(0, mediaMapper.reconcileCalls);
+        assertEquals(0, mediaMapper.insertCalls);
     }
 
     @Test
@@ -253,53 +240,52 @@ public class MediaBackfillServiceTest {
                     new byte[]{1}
             );
         }
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
 
-        service(root, emptySource(), mediaDao).run(true);
+        service(root, emptyUsers(), emptyArticles(), mediaMapper).run(true);
 
-        assertEquals(2, mediaDao.findByKeysCalls);
-        assertEquals(301, mediaDao.insertCalls);
+        assertEquals(2, mediaMapper.findByKeysCalls);
+        assertEquals(301, mediaMapper.insertCalls);
     }
 
     @Test
     public void repeatedApplyShouldNotCreateDuplicateAssets() throws Exception {
         Path root = prepareFiles();
-        FakeMediaDao mediaDao = new FakeMediaDao();
-        MediaBackfillService service = service(root, emptySource(), mediaDao);
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
+        MediaBackfillService service = service(root, emptyUsers(), emptyArticles(), mediaMapper);
 
         service.run(true);
-        int firstInsertCalls = mediaDao.insertCalls;
+        int firstInsertCalls = mediaMapper.insertCalls;
         service.run(true);
 
         assertEquals(2, firstInsertCalls);
-        assertEquals(2, mediaDao.insertCalls);
+        assertEquals(2, mediaMapper.insertCalls);
     }
 
     @Test
     public void userSourceFailureShouldFailBeforeAnyMediaWrite() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = mock(MediaBackfillSourceDao.class);
-        when(source.loadUsers(any())).thenThrow(new java.sql.SQLException("user query failed"));
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        UserMapper userMapper = mock(UserMapper.class);
+        when(userMapper.selectAllForBackfill())
+                .thenThrow(new DataAccessResourceFailureException("user query failed"));
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
 
-        assertThrows(IOException.class, () -> service(root, source, mediaDao).run(false));
-
-        assertEquals(0, mediaDao.insertCalls);
-        assertEquals(0, mediaDao.referenceCalls);
+        assertThrows(IOException.class, () -> service(root, userMapper, emptyArticles(), mediaMapper).run(false));
+        assertEquals(0, mediaMapper.insertCalls);
+        assertEquals(0, mediaMapper.referenceInsertCalls);
     }
 
     @Test
     public void articleSourceFailureShouldFailBeforeAnyMediaWrite() throws Exception {
         Path root = prepareFiles();
-        MediaBackfillSourceDao source = mock(MediaBackfillSourceDao.class);
-        when(source.loadUsers(any())).thenReturn(Collections.emptyList());
-        when(source.loadArticles(any())).thenThrow(new java.sql.SQLException("article query failed"));
-        FakeMediaDao mediaDao = new FakeMediaDao();
+        ArticleMapper articleMapper = mock(ArticleMapper.class);
+        when(articleMapper.selectAllForBackfill())
+                .thenThrow(new DataAccessResourceFailureException("article query failed"));
+        FakeMediaMapper mediaMapper = new FakeMediaMapper();
 
-        assertThrows(IOException.class, () -> service(root, source, mediaDao).run(true));
-
-        assertEquals(0, mediaDao.insertCalls);
-        assertEquals(0, mediaDao.referenceCalls);
+        assertThrows(IOException.class, () -> service(root, emptyUsers(), articleMapper, mediaMapper).run(true));
+        assertEquals(0, mediaMapper.insertCalls);
+        assertEquals(0, mediaMapper.referenceInsertCalls);
     }
 
     private Path prepareFiles() throws Exception {
@@ -311,32 +297,44 @@ public class MediaBackfillServiceTest {
         return root;
     }
 
-    private UserMediaSource userWithMissingAvatar() {
-        return new UserMediaSource(7, "/uploads/avatars/avatar-missing.png");
+    private User userWithMissingAvatar() {
+        User user = new User();
+        user.setId(7);
+        user.setAvatar("/uploads/avatars/avatar-missing.png");
+        return user;
     }
 
-    private ArticleMediaSource articleWithReferences() {
-        String content =
-                "<p>正文</p><img src=\"/uploads/images/image-a.png\">"
-                        + "<a href=\"/api/files/doc.pdf/download\">附件</a>"
-                        + "<img src=\"/uploads/images/bad%20name.png\">"
-        ;
-        return new ArticleMediaSource(9, content, null);
+    private Article articleWithReferences() {
+        String content = "<p>正文</p><img src=\"/uploads/images/image-a.png?v=1\">"
+                + "<a href=\"/api/files/doc.pdf/download#p=1\">附件</a>"
+                + "<img src=\"/uploads/images/bad%20name.png\">";
+        return article(9, content, null);
     }
 
-    private MediaBackfillSourceDao emptySource() throws java.sql.SQLException {
-        MediaBackfillSourceDao source = mock(MediaBackfillSourceDao.class);
-        when(source.loadUsers(any())).thenReturn(Collections.emptyList());
-        when(source.loadArticles(any())).thenReturn(Collections.emptyList());
-        return source;
+    private Article article(int id, String content, String cover) {
+        Article article = new Article();
+        article.setId(id);
+        article.setContent(content);
+        article.setCoverImage(cover);
+        return article;
     }
 
-    private MediaBackfillSourceDao sourceWithArticle(ArticleMediaSource article)
-            throws java.sql.SQLException {
-        MediaBackfillSourceDao source = mock(MediaBackfillSourceDao.class);
-        when(source.loadUsers(any())).thenReturn(Collections.emptyList());
-        when(source.loadArticles(any())).thenReturn(Collections.singletonList(article));
-        return source;
+    private UserMapper emptyUsers() {
+        UserMapper mapper = mock(UserMapper.class);
+        when(mapper.selectAllForBackfill()).thenReturn(Collections.emptyList());
+        return mapper;
+    }
+
+    private ArticleMapper emptyArticles() {
+        ArticleMapper mapper = mock(ArticleMapper.class);
+        when(mapper.selectAllForBackfill()).thenReturn(Collections.emptyList());
+        return mapper;
+    }
+
+    private ArticleMapper singleArticle(Article article) {
+        ArticleMapper mapper = mock(ArticleMapper.class);
+        when(mapper.selectAllForBackfill()).thenReturn(Collections.singletonList(article));
+        return mapper;
     }
 
     private MediaAsset existingAsset(
@@ -360,79 +358,157 @@ public class MediaBackfillServiceTest {
 
     private MediaBackfillService service(
             Path root,
-            MediaBackfillSourceDao source,
-            FakeMediaDao mediaDao
+            UserMapper userMapper,
+            ArticleMapper articleMapper,
+            FakeMediaMapper mediaMapper
     ) {
-        TransactionManager transactions = new TransactionManager() {
-            @Override
-        public <T> T inTransaction(com.blog.util.TransactionWork<T> work) {
-            try {
-                return work.execute(null);
-            } catch (RuntimeException error) {
-                throw error;
-            } catch (Exception error) {
-                throw new RuntimeException(error);
-            }
-            }
-        };
-        return new MediaBackfillService(
-                source,
-                mediaDao,
-                transactions,
+        MediaReferenceServiceImpl referenceService = new MediaReferenceServiceImpl(mediaMapper);
+        MediaBackfillTransactionServiceImpl txService = new MediaBackfillTransactionServiceImpl(
+                userMapper, articleMapper, mediaMapper, referenceService
+        );
+        return new MediaBackfillServiceImpl(
+                txService,
                 root,
                 Clock.fixed(Instant.parse("2026-09-01T00:00:00Z"), ZoneOffset.UTC)
         );
     }
 
-    private static final class FakeMediaDao implements MediaDao {
+    private static final class FakeMediaMapper implements MediaMapper {
         private int insertCalls;
-        private int referenceCalls;
+        private int referenceInsertCalls;
         private int reconcileCalls;
         private int findByKeysCalls;
         private long nextId = 1;
-        private final Map<String, MediaStatus> statuses = new java.util.HashMap<>();
-        private final List<Set<MediaReferenceType>> articleReferenceTypes = new ArrayList<>();
-        private final Map<ManagedMediaKey, MediaAsset> existing = new java.util.HashMap<>();
+        private final Map<String, MediaStatus> statuses = new HashMap<>();
+        private final List<MediaReferenceType> insertedArticleTypes = new ArrayList<>();
+        private final Map<ManagedMediaKey, MediaAsset> existingByKey = new HashMap<>();
+        private final Map<Long, MediaAsset> existingById = new HashMap<>();
         private boolean lastFillOnlyMissing;
 
-        @Override
-        public long insert(java.sql.Connection connection, MediaAsset asset) {
-            insertCalls++;
-            asset.setId(nextId++);
-            statuses.put(asset.getUrlFileName(), asset.getStatus());
-            existing.put(new ManagedMediaKey(asset.getMediaType(), asset.getUrlFileName()), asset);
-            return asset.getId();
+        private void putExisting(MediaAsset asset) {
+            existingByKey.put(new ManagedMediaKey(asset.getMediaType(), asset.getUrlFileName()), asset);
+            existingById.put(asset.getId(), asset);
         }
 
         @Override
-        public List<MediaAsset> findByKeysForUpdate(
-                java.sql.Connection connection, Set<ManagedMediaKey> keys
-        ) {
+        public int insertAsset(MediaAsset asset) {
+            insertCalls++;
+            asset.setId(nextId++);
+            statuses.put(asset.getUrlFileName(), asset.getStatus());
+            putExisting(asset);
+            return 1;
+        }
+
+        @Override
+        public MediaAsset selectById(Long id) {
+            return existingById.get(id);
+        }
+
+        @Override
+        public MediaAsset selectByIdForUpdate(Long id) {
+            return existingById.get(id);
+        }
+
+        @Override
+        public String selectOriginalName(MediaType mediaType, String urlFileName) {
+            return null;
+        }
+
+        @Override
+        public List<MediaAsset> selectByKeysForUpdate(List<ManagedMediaKey> keys) {
             findByKeysCalls++;
             List<MediaAsset> result = new ArrayList<>();
             for (ManagedMediaKey key : keys) {
-                if (existing.containsKey(key)) result.add(existing.get(key));
+                if (existingByKey.containsKey(key)) {
+                    result.add(existingByKey.get(key));
+                }
             }
             return result;
         }
 
         @Override
-        public void reconcileBackfillAsset(
-                java.sql.Connection connection,
+        public int deleteAvatarReferencesByUserId(Integer userId) {
+            return 0;
+        }
+
+        @Override
+        public int deleteArticleReferencesByArticleId(Integer articleId) {
+            return 0;
+        }
+
+        @Override
+        public int insertReference(MediaReference reference) {
+            referenceInsertCalls++;
+            return 1;
+        }
+
+        @Override
+        public int batchInsertReferences(List<MediaReference> references) {
+            referenceInsertCalls++;
+            for (MediaReference ref : references) {
+                insertedArticleTypes.add(ref.getReferenceType());
+            }
+            return references.size();
+        }
+
+        @Override
+        public int countReferencesByMediaId(Long mediaId) {
+            return 0;
+        }
+
+        @Override
+        public int activateAssetIfAllowed(Long id) {
+            MediaAsset asset = existingById.get(id);
+            if (asset != null && asset.getStatus().shouldActivateOnReference()) {
+                asset.setStatus(MediaStatus.ACTIVE);
+                return 1;
+            }
+            return 0;
+        }
+
+        @Override
+        public int markUnreferencedAssets(Instant deleteAfter) {
+            return 0;
+        }
+
+        @Override
+        public MediaAsset selectNextDueAssetForUpdate(Instant now) {
+            return null;
+        }
+
+        @Override
+        public int claimAsset(Long id, String claimToken, Instant claimedAt) {
+            return 0;
+        }
+
+        @Override
+        public int markDeleted(Long id, String claimToken) {
+            return 0;
+        }
+
+        @Override
+        public int markDeleteFailed(Long id, String claimToken, Instant retryAt, String lastError) {
+            return 0;
+        }
+
+        @Override
+        public int recoverStaleClaims(Instant staleBefore, Instant retryAt) {
+            return 0;
+        }
+
+        @Override
+        public int reconcileBackfillAsset(
                 MediaAsset asset,
                 MediaStatus expectedStatus,
                 boolean fillOnlyMissing
         ) {
             reconcileCalls++;
             lastFillOnlyMissing = fillOnlyMissing;
-            MediaAsset current = existing.get(new ManagedMediaKey(
-                    asset.getMediaType(), asset.getUrlFileName()
-            ));
-            if (current == null || current.getStatus() != expectedStatus) {
-                throw new IllegalStateException("状态已变化");
-            }
-            if (!current.getId().equals(asset.getId())) {
-                throw new IllegalStateException("回填更新缺少已有资产主键");
+            MediaAsset current = existingByKey.get(
+                    new ManagedMediaKey(asset.getMediaType(), asset.getUrlFileName())
+            );
+            if (current == null || current.getStatus() != expectedStatus || !current.getId().equals(asset.getId())) {
+                return 0;
             }
             if (!fillOnlyMissing || current.getOriginalName() == null) {
                 current.setOriginalName(asset.getOriginalName());
@@ -447,65 +523,7 @@ public class MediaBackfillServiceTest {
                 current.setSha256(asset.getSha256());
             }
             current.setStatus(asset.getStatus());
-        }
-
-        @Override
-        public void replaceAvatarReference(java.sql.Connection connection, int userId, long mediaId) {
-            referenceCalls++;
-        }
-
-        @Override
-        public void replaceArticleReferences(
-                java.sql.Connection connection,
-                int articleId,
-                Map<Long, Set<MediaReferenceType>> references
-        ) {
-            referenceCalls++;
-            for (Set<MediaReferenceType> types : references.values()) {
-                articleReferenceTypes.add(types);
-            }
-        }
-
-        @Override
-        public int markUnreferencedAssets(
-                java.sql.Connection connection,
-                Instant now,
-                Instant deleteAfter
-        ) {
-            return 0;
-        }
-
-        @Override
-        public Optional<MediaAsset> claimNextDueAsset(
-                java.sql.Connection connection,
-                String claimToken,
-                Instant now,
-                Instant staleBefore
-        ) {
-            return Optional.empty();
-        }
-
-        @Override
-        public void markDeleted(java.sql.Connection connection, long mediaId, String claimToken) {
-        }
-
-        @Override
-        public void markDeleteFailed(
-                java.sql.Connection connection,
-                long mediaId,
-                String claimToken,
-                Instant retryAt,
-                String safeError
-        ) {
-        }
-
-        @Override
-        public int recoverStaleClaims(
-                java.sql.Connection connection,
-                Instant staleBefore,
-                Instant retryAt
-        ) {
-            return 0;
+            return 1;
         }
     }
 }

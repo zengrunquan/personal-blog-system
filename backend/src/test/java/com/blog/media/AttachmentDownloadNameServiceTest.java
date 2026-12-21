@@ -1,131 +1,80 @@
 package com.blog.media;
 
-import com.blog.media.dao.MediaDao;
+import com.blog.mapper.MediaMapper;
 import com.blog.media.model.MediaType;
 import com.blog.media.service.AttachmentDownloadNameService;
-import com.blog.util.TransactionException;
-import com.blog.util.TransactionManager;
-import com.blog.util.TransactionWork;
+import com.blog.media.service.AttachmentDownloadNameServiceImpl;
 import org.junit.Test;
-
-import java.sql.Connection;
-import java.sql.SQLException;
-import java.util.Optional;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/**
+ * 附件下载文件名解析服务测试（基于 MyBatis MediaMapper）。
+ */
 public class AttachmentDownloadNameServiceTest {
 
     @Test
-    public void resolveDownloadNameShouldUsePersistedOriginalName() throws Exception {
-        MediaDao mediaDao = mock(MediaDao.class);
-        when(mediaDao.findOriginalName(
-                isNull(Connection.class),
-                eq(MediaType.ATTACHMENT),
-                eq("12345678.pdf")
-        )).thenReturn(Optional.of("课程笔记.pdf"));
+    public void resolveDownloadNameShouldUsePersistedOriginalName() {
+        MediaMapper mediaMapper = mock(MediaMapper.class);
+        when(mediaMapper.selectOriginalName(MediaType.ATTACHMENT, "12345678.pdf"))
+                .thenReturn("课程笔记.pdf");
 
-        AttachmentDownloadNameService service = new AttachmentDownloadNameService(
-                mediaDao,
-                immediateTransactionManager()
-        );
+        AttachmentDownloadNameService service = new AttachmentDownloadNameServiceImpl(mediaMapper);
 
         assertEquals("课程笔记.pdf", service.resolveDownloadName("12345678.pdf"));
-        verify(mediaDao).findOriginalName(
-                isNull(Connection.class),
-                eq(MediaType.ATTACHMENT),
-                eq("12345678.pdf")
-        );
+        verify(mediaMapper).selectOriginalName(MediaType.ATTACHMENT, "12345678.pdf");
     }
 
     @Test
-    public void resolveDownloadNameShouldFallbackToUrlNameWhenMetadataMissing() throws Exception {
-        MediaDao mediaDao = mock(MediaDao.class);
-        when(mediaDao.findOriginalName(
-                isNull(Connection.class),
-                eq(MediaType.ATTACHMENT),
-                eq("12345678.pdf")
-        )).thenReturn(Optional.empty());
+    public void resolveDownloadNameShouldFallbackToUrlNameWhenMetadataMissing() {
+        MediaMapper mediaMapper = mock(MediaMapper.class);
+        when(mediaMapper.selectOriginalName(MediaType.ATTACHMENT, "12345678.pdf"))
+                .thenReturn(null);
 
-        AttachmentDownloadNameService service = new AttachmentDownloadNameService(
-                mediaDao,
-                immediateTransactionManager()
-        );
+        AttachmentDownloadNameService service = new AttachmentDownloadNameServiceImpl(mediaMapper);
 
         assertEquals("12345678.pdf", service.resolveDownloadName("12345678.pdf"));
     }
 
     @Test
-    public void resolveDownloadNameShouldFallbackForBlankOrUnsafeMetadata() throws Exception {
-        MediaDao mediaDao = mock(MediaDao.class);
-        when(mediaDao.findOriginalName(
-                isNull(Connection.class),
-                eq(MediaType.ATTACHMENT),
-                eq("12345678.pdf")
-        )).thenReturn(Optional.of("C:\\fakepath\\   "));
+    public void resolveDownloadNameShouldFallbackForBlankOrUnsafeMetadata() {
+        MediaMapper mediaMapper = mock(MediaMapper.class);
+        when(mediaMapper.selectOriginalName(MediaType.ATTACHMENT, "12345678.pdf"))
+                .thenReturn("C:\\fakepath\\   ");
 
-        AttachmentDownloadNameService service = new AttachmentDownloadNameService(
-                mediaDao,
-                immediateTransactionManager()
-        );
+        AttachmentDownloadNameService service = new AttachmentDownloadNameServiceImpl(mediaMapper);
 
         assertEquals("12345678.pdf", service.resolveDownloadName("12345678.pdf"));
     }
 
     @Test
-    public void resolveDownloadNameShouldPreserveUuidAndLegalFilePrefixInOriginalName() throws Exception {
-        MediaDao mediaDao = mock(MediaDao.class);
-        when(mediaDao.findOriginalName(
-                isNull(Connection.class),
-                eq(MediaType.ATTACHMENT),
-                eq("12345678.pdf")
-        )).thenReturn(Optional.of("file_学习资料.pdf"));
+    public void resolveDownloadNameShouldPreserveUuidAndLegalFilePrefixInOriginalName() {
+        MediaMapper mediaMapper = mock(MediaMapper.class);
+        when(mediaMapper.selectOriginalName(MediaType.ATTACHMENT, "12345678.pdf"))
+                .thenReturn("file_学习资料.pdf");
 
-        AttachmentDownloadNameService service = new AttachmentDownloadNameService(
-                mediaDao,
-                immediateTransactionManager()
-        );
+        AttachmentDownloadNameService service = new AttachmentDownloadNameServiceImpl(mediaMapper);
 
         assertEquals("file_学习资料.pdf", service.resolveDownloadName("12345678.pdf"));
     }
 
     @Test
-    public void resolveDownloadNameShouldPropagateDatabaseFailure() throws Exception {
-        MediaDao mediaDao = mock(MediaDao.class);
-        when(mediaDao.findOriginalName(
-                isNull(Connection.class),
-                eq(MediaType.ATTACHMENT),
-                eq("12345678.pdf")
-        )).thenThrow(new SQLException("media query failed"));
+    public void resolveDownloadNameShouldPropagateDatabaseFailure() {
+        MediaMapper mediaMapper = mock(MediaMapper.class);
+        when(mediaMapper.selectOriginalName(MediaType.ATTACHMENT, "12345678.pdf"))
+                .thenThrow(new DataAccessResourceFailureException("media query failed"));
 
-        AttachmentDownloadNameService service = new AttachmentDownloadNameService(
-                mediaDao,
-                immediateTransactionManager()
-        );
+        AttachmentDownloadNameService service = new AttachmentDownloadNameServiceImpl(mediaMapper);
 
-        TransactionException error = assertThrows(
-                TransactionException.class,
+        DataAccessResourceFailureException error = assertThrows(
+                DataAccessResourceFailureException.class,
                 () -> service.resolveDownloadName("12345678.pdf")
         );
-        assertEquals("media query failed", error.getCause().getMessage());
-    }
-
-    private TransactionManager immediateTransactionManager() {
-        return new TransactionManager() {
-            @Override
-            public <T> T inTransaction(TransactionWork<T> work) {
-                try {
-                    return work.execute(null);
-                } catch (Exception error) {
-                    throw new TransactionException(error);
-                }
-            }
-        };
+        assertEquals("media query failed", error.getMessage());
     }
 }

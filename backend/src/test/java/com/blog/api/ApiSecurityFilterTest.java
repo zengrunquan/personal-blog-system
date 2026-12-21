@@ -5,9 +5,9 @@ import com.blog.api.security.CsrfTokenManager;
 import com.blog.api.security.SessionIdentity;
 import com.blog.entity.User;
 import com.blog.service.UserService;
-import com.blog.util.TransactionException;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import javax.servlet.FilterChain;
 import javax.servlet.http.HttpServletRequest;
@@ -222,7 +222,7 @@ public class ApiSecurityFilterTest {
     public void lookupFailureMustReturnServiceErrorWithoutRevokingSession() throws Exception {
         setAuthenticatedRequest("GET", "/api/me", session, activeUser(0, 4L));
         when(userService.findForSession(7))
-                .thenThrow(new TransactionException(new SQLException("database unavailable")));
+                .thenThrow(new DataAccessResourceFailureException("database unavailable", new SQLException("down")));
 
         filter.doFilter(request, response, chain);
 

@@ -4,11 +4,11 @@ import com.blog.api.upload.UploadStorage;
 import com.blog.api.security.CurrentPrincipal;
 import com.blog.entity.User;
 import com.blog.media.service.AttachmentDownloadNameService;
-import com.blog.util.TransactionException;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import javax.servlet.ServletConfig;
 import javax.servlet.ServletContext;
@@ -195,7 +195,7 @@ public class FilesApiServletTest {
 
         AttachmentDownloadNameService downloadNameService = mock(AttachmentDownloadNameService.class);
         when(downloadNameService.resolveDownloadName(urlFileName))
-                .thenThrow(new TransactionException(new SQLException("media table unavailable")));
+                .thenThrow(new DataAccessResourceFailureException("media table unavailable", new SQLException("down")));
         FilesApiServlet servlet = initializedServlet(downloadNameService);
         HttpServletResponse response = errorResponse();
 

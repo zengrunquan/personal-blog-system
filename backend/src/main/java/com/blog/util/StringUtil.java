@@ -1,5 +1,7 @@
 package com.blog.util;
 
+import org.springframework.web.util.HtmlUtils;
+
 /**
  * 字符串工具类
  * 提供字符串处理的常用方法
@@ -39,32 +41,7 @@ public class StringUtil {
         if (input == null) {
             return "";
         }
-
-        StringBuilder sb = new StringBuilder(input.length());
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            switch (c) {
-                case '<':
-                    sb.append("&lt;");
-                    break;
-                case '>':
-                    sb.append("&gt;");
-                    break;
-                case '&':
-                    sb.append("&amp;");
-                    break;
-                case '"':
-                    sb.append("&quot;");
-                    break;
-                case '\'':
-                    sb.append("&#39;");
-                    break;
-                default:
-                    sb.append(c);
-                    break;
-            }
-        }
-        return sb.toString();
+        return HtmlUtils.htmlEscape(input);
     }
 
     /**

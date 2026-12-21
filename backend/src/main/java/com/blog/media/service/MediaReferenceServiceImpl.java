@@ -1,93 +1,240 @@
 package com.blog.media.service;
 
-import com.blog.media.dao.MediaDao;
-import com.blog.media.dao.MediaDaoImpl;
+import com.blog.mapper.MediaMapper;
 import com.blog.media.model.ManagedMediaKey;
 import com.blog.media.model.MediaAsset;
+import com.blog.media.model.MediaReference;
 import com.blog.media.model.MediaReferenceType;
 import com.blog.media.model.MediaType;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.Connection;
-import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
 
-/** 将已清洗文章中的站内媒体 URL 同步为数据库引用，拒绝静默丢失资产。 */
+/**
+ * 媒体业务引用同步服务实现。
+ * <p>
+ * 强制执行两项核心安全不变量：
+ * <ul>
+ *     <li>修复 10.12：规范化合法 query/fragment 后提取受管媒体，对无法安全解析的疑似站内路径显式报错；</li>
+ *     <li>修复 10.13：加行锁校验资产状态，永久拒绝 {@code DELETING}/{@code DELETE_FAILED}/{@code DELETED}
+ *         被业务请求重新引用或激活为 {@code ACTIVE}。</li>
+ * </ul>
+ */
+@Service
 public class MediaReferenceServiceImpl implements MediaReferenceService {
 
-    private static final Logger LOGGER = LogManager.getLogger(MediaReferenceServiceImpl.class);
-    private final MediaDao mediaDao;
+    private static final Logger LOGGER = LoggerFactory.getLogger(MediaReferenceServiceImpl.class);
+    private final MediaMapper mediaMapper;
 
-    public MediaReferenceServiceImpl() {
-        this(new MediaDaoImpl());
-    }
-
-    public MediaReferenceServiceImpl(MediaDao mediaDao) {
-        this.mediaDao = java.util.Objects.requireNonNull(mediaDao, "mediaDao 不能为空");
+    @Autowired
+    public MediaReferenceServiceImpl(MediaMapper mediaMapper) {
+        this.mediaMapper = Objects.requireNonNull(mediaMapper, "mediaMapper 不能为空");
     }
 
     @Override
-    public void syncArticleReferences(
-            Connection connection,
-            int articleId,
-            String sanitizedContent,
-            String coverImage
-    ) throws SQLException {
-        validateCoverImage(coverImage, articleId);
-        Map<ManagedMediaKey, Set<MediaReferenceType>> extracted =
-                MediaReferenceExtractor.extract(sanitizedContent, coverImage);
+    @Transactional(rollbackFor = Exception.class)
+    public void syncArticleReferences(int articleId, String sanitizedContent, String coverImage) {
+        MediaReferenceExtractor.ExtractionResult extractedResult =
+                MediaReferenceExtractor.extractDetailed(sanitizedContent, coverImage);
+        if (extractedResult.hasInvalidManagedUrls()) {
+            throw new IllegalArgumentException(
+                    "文章包含无法安全解析的站内媒体路径或非法封面类型，articleId=" + articleId
+                            + "，urls=" + extractedResult.getInvalidManagedUrls()
+            );
+        }
+
+        Map<ManagedMediaKey, Set<MediaReferenceType>> extracted = extractedResult.getReferences();
         if (extracted.isEmpty()) {
-            mediaDao.replaceArticleReferences(connection, articleId, java.util.Collections.emptyMap());
+            mediaMapper.deleteArticleReferencesByArticleId(articleId);
             return;
         }
 
-        List<MediaAsset> assets = mediaDao.findByKeysForUpdate(connection, extracted.keySet());
+        List<ManagedMediaKey> sortedKeys = new ArrayList<>(extracted.keySet());
+        sortedKeys.sort(Comparator.comparing(ManagedMediaKey::toString));
+        List<MediaAsset> assets = mediaMapper.selectByKeysForUpdate(sortedKeys);
         Map<ManagedMediaKey, MediaAsset> assetsByKey = new HashMap<>();
-        for (MediaAsset asset : assets) {
-            assetsByKey.put(new ManagedMediaKey(asset.getMediaType(), asset.getUrlFileName()), asset);
+        if (assets != null) {
+            for (MediaAsset asset : assets) {
+                if (asset != null && asset.getMediaType() != null && asset.getUrlFileName() != null) {
+                    assetsByKey.put(
+                            new ManagedMediaKey(asset.getMediaType(), asset.getUrlFileName()),
+                            asset
+                    );
+                }
+            }
         }
 
-        Map<Long, Set<MediaReferenceType>> referencesById = new HashMap<>();
-        for (Map.Entry<ManagedMediaKey, Set<MediaReferenceType>> entry : extracted.entrySet()) {
-            ManagedMediaKey key = entry.getKey();
+        Map<Long, MediaAsset> lockedAssetsById = new LinkedHashMap<>();
+        Map<Long, Set<MediaReferenceType>> referencesById = new LinkedHashMap<>();
+        for (ManagedMediaKey key : sortedKeys) {
             MediaAsset asset = assetsByKey.get(key);
             if (asset == null || asset.getId() == null) {
-                throw new SQLException("文章引用的媒体资产不存在，articleId=" + articleId
-                        + "，media=" + key);
+                throw new IllegalStateException(
+                        "文章引用的媒体资产不存在，articleId=" + articleId + "，media=" + key
+                );
             }
-            Set<MediaReferenceType> allowedTypes = EnumSet.noneOf(MediaReferenceType.class);
-            for (MediaReferenceType type : entry.getValue()) {
-                if (type == MediaReferenceType.ARTICLE_COVER
-                        && key.getMediaType() != MediaType.ARTICLE_IMAGE) {
-                    throw new SQLException("文章封面必须是文章图片，articleId=" + articleId);
-                }
-                allowedTypes.add(type);
+            ensureReferenceable(asset, asset.getId());
+            Set<MediaReferenceType> types = extracted.get(key);
+            Set<MediaReferenceType> validatedTypes = EnumSet.noneOf(MediaReferenceType.class);
+            for (MediaReferenceType type : types) {
+                ensureReferenceType(asset, type, asset.getId());
+                validatedTypes.add(type);
             }
-            referencesById.computeIfAbsent(asset.getId(), ignored -> new HashSet<>())
-                    .addAll(allowedTypes);
+            lockedAssetsById.put(asset.getId(), asset);
+            referencesById.computeIfAbsent(asset.getId(), ignored -> EnumSet.noneOf(MediaReferenceType.class))
+                    .addAll(validatedTypes);
         }
-        mediaDao.replaceArticleReferences(connection, articleId, referencesById);
-        LOGGER.debug("[MediaReferenceServiceImpl#syncArticleReferences] 同步文章媒体引用完成，articleId={}，referenceCount={}",
-                articleId, referencesById.size());
+
+        persistArticleReferences(articleId, referencesById, lockedAssetsById);
+        LOGGER.debug(
+                "[MediaReferenceServiceImpl#syncArticleReferences] 同步文章媒体引用完成，articleId={}，referenceCount={}",
+                articleId,
+                referencesById.size()
+        );
     }
 
-    private void validateCoverImage(String coverImage, int articleId) throws SQLException {
-        Optional<ManagedMediaKey> coverKey = ManagedMediaUrlParser.tryParse(coverImage);
-        if (coverKey.isPresent()) {
-            if (coverKey.get().getMediaType() != MediaType.ARTICLE_IMAGE) {
-                throw new SQLException("文章封面必须是文章图片，articleId=" + articleId);
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void replaceArticleReferencesByAssetIds(
+            int articleId,
+            Map<Long, Set<MediaReferenceType>> referencesById
+    ) {
+        Map<Long, Set<MediaReferenceType>> safeReferences = referencesById == null
+                ? Collections.emptyMap()
+                : referencesById;
+        List<Long> sortedMediaIds = new ArrayList<>();
+        for (Long mediaId : safeReferences.keySet()) {
+            if (mediaId == null || mediaId <= 0) {
+                throw new IllegalArgumentException("文章媒体引用缺少合法媒体 ID");
             }
+            sortedMediaIds.add(mediaId);
+        }
+        sortedMediaIds.sort(Long::compareTo);
+
+        Map<Long, MediaAsset> lockedAssetsById = new LinkedHashMap<>();
+        for (Long mediaId : sortedMediaIds) {
+            MediaAsset asset = mediaMapper.selectByIdForUpdate(mediaId);
+            if (asset == null) {
+                throw new IllegalStateException("媒体资产不存在，mediaId=" + mediaId);
+            }
+            ensureReferenceable(asset, mediaId);
+            Set<MediaReferenceType> types = safeReferences.get(mediaId);
+            if (types == null || types.isEmpty()) {
+                throw new IllegalArgumentException("文章媒体引用类型集合不能为空，mediaId=" + mediaId);
+            }
+            for (MediaReferenceType type : types) {
+                if (type != MediaReferenceType.ARTICLE_CONTENT && type != MediaReferenceType.ARTICLE_COVER) {
+                    throw new IllegalArgumentException("文章引用类型不合法：" + type);
+                }
+                ensureReferenceType(asset, type, mediaId);
+            }
+            lockedAssetsById.put(mediaId, asset);
+        }
+
+        persistArticleReferences(articleId, safeReferences, lockedAssetsById);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void replaceAvatarReference(int userId, long mediaId) {
+        MediaAsset asset = mediaMapper.selectByIdForUpdate(mediaId);
+        if (asset == null) {
+            throw new IllegalStateException("头像媒体资产不存在，mediaId=" + mediaId);
+        }
+        ensureReferenceable(asset, mediaId);
+        ensureReferenceType(asset, MediaReferenceType.USER_AVATAR, mediaId);
+
+        mediaMapper.deleteAvatarReferencesByUserId(userId);
+        mediaMapper.insertReference(MediaReference.forUserAvatar(mediaId, userId));
+        activateIfNeeded(asset);
+    }
+
+    private void persistArticleReferences(
+            int articleId,
+            Map<Long, Set<MediaReferenceType>> referencesById,
+            Map<Long, MediaAsset> lockedAssetsById
+    ) {
+        mediaMapper.deleteArticleReferencesByArticleId(articleId);
+        if (referencesById.isEmpty()) {
             return;
         }
-        if (ManagedMediaUrlParser.isPotentialManagedUrl(coverImage)) {
-            throw new SQLException("文章封面媒体 URL 无法解析，articleId=" + articleId);
+        List<Long> sortedMediaIds = new ArrayList<>(referencesById.keySet());
+        sortedMediaIds.sort(Long::compareTo);
+
+        List<MediaReference> toInsert = new ArrayList<>();
+        for (Long mediaId : sortedMediaIds) {
+            Set<MediaReferenceType> types = referencesById.get(mediaId);
+            if (types == null) {
+                continue;
+            }
+            for (MediaReferenceType type : types) {
+                toInsert.add(MediaReference.forArticle(mediaId, type, articleId));
+            }
+        }
+        if (!toInsert.isEmpty()) {
+            mediaMapper.batchInsertReferences(toInsert);
+        }
+        for (Long mediaId : sortedMediaIds) {
+            MediaAsset asset = lockedAssetsById.get(mediaId);
+            if (asset != null) {
+                activateIfNeeded(asset);
+            }
+        }
+    }
+
+    private void ensureReferenceable(MediaAsset asset, long mediaId) {
+        if (asset.getStatus() == null || !asset.getStatus().isReferenceable()) {
+            throw new IllegalStateException(
+                    "媒体资产已进入删除隔离或已删除状态，禁止重新引用，mediaId=" + mediaId
+                            + "，status=" + asset.getStatus()
+            );
+        }
+    }
+
+    private void ensureReferenceType(MediaAsset asset, MediaReferenceType referenceType, long mediaId) {
+        if (referenceType == null) {
+            throw new IllegalArgumentException("媒体引用类型不能为空，mediaId=" + mediaId);
+        }
+        MediaType mediaType = asset.getMediaType();
+        boolean valid = referenceType == MediaReferenceType.USER_AVATAR
+                ? mediaType == MediaType.AVATAR
+                : referenceType == MediaReferenceType.ARTICLE_COVER
+                ? mediaType == MediaType.ARTICLE_IMAGE
+                : mediaType == MediaType.AVATAR
+                || mediaType == MediaType.ARTICLE_IMAGE
+                || mediaType == MediaType.ATTACHMENT;
+        if (!valid) {
+            throw new IllegalArgumentException(
+                    "媒体引用类型与媒体资产类型不匹配，mediaId=" + mediaId
+                            + "，mediaType=" + mediaType
+                            + "，referenceType=" + referenceType
+            );
+        }
+    }
+
+    private void activateIfNeeded(MediaAsset asset) {
+        if (asset.getStatus() == null || !asset.getStatus().shouldActivateOnReference()) {
+            return;
+        }
+        int updated = mediaMapper.activateAssetIfAllowed(asset.getId());
+        if (updated != 1) {
+            throw new IllegalStateException(
+                    "媒体资产状态已变更，无法激活为 ACTIVE，mediaId=" + asset.getId()
+                            + "，previousStatus=" + asset.getStatus()
+            );
         }
     }
 }

@@ -3,8 +3,8 @@ package com.blog.api.servlet;
 import com.blog.api.upload.PublicMediaResolver;
 import com.blog.api.upload.UploadPolicy;
 import com.blog.api.upload.UploadStorage;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServlet;
@@ -17,7 +17,7 @@ import java.nio.file.Path;
 @WebServlet("/uploads/*")
 public class PublicMediaServlet extends HttpServlet {
 
-    private static final Logger LOGGER = LogManager.getLogger(PublicMediaServlet.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(PublicMediaServlet.class);
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {

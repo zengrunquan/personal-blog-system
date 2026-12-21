@@ -17,10 +17,6 @@ public class UploadsApiServlet extends BaseApiServlet {
 
     private final MediaUploadService mediaUploadService;
 
-    public UploadsApiServlet() {
-        this(new MediaUploadService());
-    }
-
     UploadsApiServlet(MediaUploadService mediaUploadService) {
         this.mediaUploadService = java.util.Objects.requireNonNull(
                 mediaUploadService, "mediaUploadService 不能为空");

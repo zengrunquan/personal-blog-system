@@ -7,8 +7,6 @@ import com.blog.entity.User;
 import com.blog.media.service.MediaUploadService;
 import com.blog.service.ArticleService;
 import com.blog.service.UserService;
-import com.blog.service.impl.ArticleServiceImpl;
-import com.blog.service.impl.UserServiceImpl;
 
 import javax.servlet.annotation.MultipartConfig;
 import javax.servlet.annotation.WebServlet;
@@ -25,10 +23,6 @@ public class MeApiServlet extends BaseApiServlet {
     private final UserService userService;
     private final ArticleService articleService;
     private final MediaUploadService mediaUploadService;
-
-    public MeApiServlet() {
-        this(new UserServiceImpl(), new ArticleServiceImpl(), new MediaUploadService());
-    }
 
     MeApiServlet(
             UserService userService,

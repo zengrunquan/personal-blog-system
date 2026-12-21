@@ -1,181 +1,97 @@
 package com.blog.media.service;
 
 import com.blog.api.upload.UploadStorage;
-import com.blog.dao.UserDao;
-import com.blog.dao.impl.UserDaoImpl;
-import com.blog.media.dao.MediaDao;
-import com.blog.media.dao.MediaDaoImpl;
-import com.blog.media.model.MediaAsset;
-import com.blog.media.model.MediaStatus;
 import com.blog.media.model.MediaType;
-import com.blog.media.model.StoredMedia;
-import com.blog.media.storage.LocalMediaFileStore;
-import com.blog.media.storage.MediaFileStore;
-import com.blog.util.JdbcTransactionManager;
-import com.blog.util.TransactionManager;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.springframework.web.multipart.MultipartFile;
 
 import javax.servlet.http.Part;
 import java.io.IOException;
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.Objects;
+import java.util.List;
 
-/** 上传应用服务；物理文件和媒体元数据失败时由同一入口负责补偿。 */
-public class MediaUploadService {
+/**
+ * 媒体上传应用服务接口。
+ * <p>
+ * 完整支持头像单文件上传、文章图片/附件单文件上传以及多文件批量上传，
+ * 并在数据库元数据写入失败时负责自动补偿删除已落盘物理文件。
+ */
+public interface MediaUploadService {
 
-    private static final Logger LOGGER = LogManager.getLogger(MediaUploadService.class);
-    private static final Duration TEMP_RETENTION = Duration.ofHours(24);
-
-    private final MediaFileStore fileStore;
-    private final MediaDao mediaDao;
-    private final UserDao userDao;
-    private final TransactionManager transactionManager;
-    private final Clock clock;
-
-    public MediaUploadService() {
-        this(
-                new LocalMediaFileStore(),
-                new MediaDaoImpl(),
-                new UserDaoImpl(),
-                new JdbcTransactionManager(),
-                Clock.systemUTC()
-        );
-    }
-
-    public MediaUploadService(
-            MediaFileStore fileStore,
-            MediaDao mediaDao,
-            UserDao userDao,
-            TransactionManager transactionManager,
-            Clock clock
-    ) {
-        this.fileStore = Objects.requireNonNull(fileStore, "fileStore 不能为空");
-        this.mediaDao = Objects.requireNonNull(mediaDao, "mediaDao 不能为空");
-        this.userDao = Objects.requireNonNull(userDao, "userDao 不能为空");
-        this.transactionManager = Objects.requireNonNull(
-                transactionManager, "transactionManager 不能为空");
-        this.clock = Objects.requireNonNull(clock, "clock 不能为空");
-    }
+    /** 单次批量上传允许的最大文件数量 */
+    int MAX_BATCH_FILES = 10;
 
     /**
-     * 保存文章图片或附件的元数据。上传接口完成后文件还没有业务引用，因此先进入 TEMP。
+     * 使用 Spring {@link MultipartFile} 上传单个文章图片或附件，初始状态登记为 {@code TEMP}。
+     *
+     * @param file        上传文件
+     * @param type        媒体类型（仅支持 {@link MediaType#ARTICLE_IMAGE} 或 {@link MediaType#ATTACHMENT}）
+     * @param userId      上传用户 ID
+     * @param contextPath 应用上下文路径（前后端分离 JAR 部署为空字符串）
+     * @return 上传结果元数据
+     * @throws IOException 落盘或元数据写入失败
      */
-    public UploadStorage.UploadResult upload(
+    UploadStorage.UploadResult upload(
+            MultipartFile file,
+            MediaType type,
+            Integer userId,
+            String contextPath
+    ) throws IOException;
+
+    /**
+     * 使用 Spring {@link MultipartFile} 批量上传多个文章图片或附件。
+     * <p>
+     * 前置校验全部文件合法性；任一文件写入或批量元数据事务失败时，自动补偿删除已写入的全部物理文件。
+     *
+     * @param files       上传文件数组
+     * @param type        媒体类型（仅支持 {@link MediaType#ARTICLE_IMAGE} 或 {@link MediaType#ATTACHMENT}）
+     * @param userId      上传用户 ID
+     * @param contextPath 应用上下文路径
+     * @return 按入参顺序排列的上传结果列表
+     * @throws IOException 落盘或元数据写入失败
+     */
+    List<UploadStorage.UploadResult> uploadBatch(
+            MultipartFile[] files,
+            MediaType type,
+            Integer userId,
+            String contextPath
+    ) throws IOException;
+
+    /**
+     * 使用 Spring {@link MultipartFile} 上传并替换当前用户头像，原子更新媒体资产、用户头像与媒体引用。
+     *
+     * @param file        头像图片文件
+     * @param userId      用户 ID
+     * @param contextPath 应用上下文路径
+     * @return 头像上传结果元数据
+     * @throws IOException 落盘或元数据写入失败
+     */
+    UploadStorage.UploadResult replaceAvatar(
+            MultipartFile file,
+            Integer userId,
+            String contextPath
+    ) throws IOException;
+
+    /**
+     * 过渡期兼容旧 Servlet {@link Part} 上传，将于阶段 5 迁移全部 Controller 后移除。
+     *
+     * @deprecated 请使用 {@link #upload(MultipartFile, MediaType, Integer, String)}
+     */
+    @Deprecated
+    UploadStorage.UploadResult upload(
             Part part,
             MediaType type,
             Integer userId,
             String contextPath
-    ) throws IOException {
-        if (type == null || type == MediaType.AVATAR) {
-            throw new IllegalArgumentException("普通上传只支持文章图片或附件");
-        }
-        validateUserId(userId);
-        StoredMedia stored = fileStore.store(part, type);
-        MediaAsset asset = MediaAsset.from(stored);
-        asset.setUploadedBy(userId);
-        asset.setStatus(MediaStatus.TEMP);
-        asset.setDeleteAfter(clock.instant().plus(TEMP_RETENTION));
-
-        try {
-            persistAsset(asset);
-        } catch (RuntimeException error) {
-            throw compensateAndWrap(asset, "媒体元数据写入失败", error);
-        }
-        return toUploadResult(stored, contextPath);
-    }
+    ) throws IOException;
 
     /**
-     * 替换头像时先完成数据库事务，Servlet 只有在该方法成功后才更新 Session。
+     * 过渡期兼容旧 Servlet {@link Part} 头像替换，将于阶段 5 迁移全部 Controller 后移除。
+     *
+     * @deprecated 请使用 {@link #replaceAvatar(MultipartFile, Integer, String)}
      */
-    public UploadStorage.UploadResult replaceAvatar(
+    @Deprecated
+    UploadStorage.UploadResult replaceAvatar(
             Part part,
             Integer userId,
             String contextPath
-    ) throws IOException {
-        validateUserId(userId);
-        StoredMedia stored = fileStore.store(part, MediaType.AVATAR);
-        MediaAsset asset = MediaAsset.from(stored);
-        asset.setUploadedBy(userId);
-        asset.setStatus(MediaStatus.ACTIVE);
-        asset.setDeleteAfter(null);
-        String avatarUrl = MediaType.AVATAR.buildUrl(contextPath, stored.getUrlFileName());
-
-        try {
-            transactionManager.inTransaction(connection -> {
-                long mediaId = mediaDao.insert(connection, asset);
-                if (mediaId <= 0 || asset.getId() == null) {
-                    throw new java.sql.SQLException("头像媒体资产未生成有效 ID");
-                }
-                if (!userDao.updateAvatar(connection, userId, avatarUrl)) {
-                    throw new java.sql.SQLException("用户头像更新没有影响任何行");
-                }
-                mediaDao.replaceAvatarReference(connection, userId, mediaId);
-                return mediaId;
-            });
-        } catch (RuntimeException error) {
-            throw compensateAndWrap(asset, "头像元数据写入失败", error);
-        }
-        return new UploadStorage.UploadResult(
-                stored.getStorageName(),
-                stored.getOriginalName(),
-                avatarUrl,
-                stored.getContentType(),
-                stored.getSizeBytes()
-        );
-    }
-
-    private void persistAsset(MediaAsset asset) {
-        transactionManager.inTransaction(connection -> {
-            long mediaId = mediaDao.insert(connection, asset);
-            if (mediaId <= 0 || asset.getId() == null) {
-                throw new java.sql.SQLException("媒体资产未生成有效 ID");
-            }
-            return mediaId;
-        });
-    }
-
-    private UploadStorage.UploadResult toUploadResult(StoredMedia stored, String contextPath) {
-        return new UploadStorage.UploadResult(
-                stored.getStorageName(),
-                stored.getOriginalName(),
-                stored.getMediaType().buildUrl(contextPath, stored.getUrlFileName()),
-                stored.getContentType(),
-                stored.getSizeBytes()
-        );
-    }
-
-    private IOException compensateAndWrap(MediaAsset asset, String message, RuntimeException error) {
-        IOException failure = new IOException(message, error);
-        try {
-            boolean deleted = fileStore.deleteIfExists(asset);
-            if (!deleted) {
-                LOGGER.warn(
-                        "[MediaUploadService#compensateAndWrap] 补偿删除文件时文件已不存在，storageName={}",
-                        asset.getStorageName()
-                );
-            }
-        } catch (Exception compensationError) {
-            LOGGER.error(
-                    "[MediaUploadService#compensateAndWrap] 补偿删除上传文件失败，mediaType={}，storageName={}",
-                    asset.getMediaType(),
-                    asset.getStorageName(),
-                    compensationError
-            );
-            failure.addSuppressed(compensationError);
-        }
-        LOGGER.error(
-                "[MediaUploadService#compensateAndWrap] 上传事务失败，mediaType={}，storageName={}",
-                asset.getMediaType(),
-                asset.getStorageName(),
-                error
-        );
-        return failure;
-    }
-
-    private void validateUserId(Integer userId) {
-        if (userId == null || userId <= 0) throw new IllegalArgumentException("用户 ID 无效");
-    }
+    ) throws IOException;
 }

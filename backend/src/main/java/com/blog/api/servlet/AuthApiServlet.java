@@ -1,6 +1,5 @@
 package com.blog.api.servlet;
 
-import com.blog.api.dto.UserDto;
 import com.blog.api.exception.ApiException;
 import com.blog.api.security.AuthenticatedSessionManager;
 import com.blog.api.security.CsrfTokenManager;
@@ -8,7 +7,6 @@ import com.blog.api.security.CurrentPrincipal;
 import com.blog.api.support.DtoMapper;
 import com.blog.entity.User;
 import com.blog.service.UserService;
-import com.blog.service.impl.UserServiceImpl;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
@@ -25,10 +23,6 @@ import java.util.Objects;
 public class AuthApiServlet extends BaseApiServlet {
 
     private final UserService userService;
-
-    public AuthApiServlet() {
-        this(new UserServiceImpl());
-    }
 
     AuthApiServlet(UserService userService) {
         this.userService = Objects.requireNonNull(userService, "userService 不能为空");

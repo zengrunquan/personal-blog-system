@@ -17,10 +17,6 @@ public class FilesApiServlet extends BaseApiServlet {
 
     private final AttachmentDownloadNameService downloadNameService;
 
-    public FilesApiServlet() {
-        this(new AttachmentDownloadNameService());
-    }
-
     FilesApiServlet(AttachmentDownloadNameService downloadNameService) {
         this.downloadNameService = Objects.requireNonNull(
                 downloadNameService,

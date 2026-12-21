@@ -8,9 +8,6 @@ import com.blog.entity.User;
 import com.blog.service.ArticleService;
 import com.blog.service.CategoryService;
 import com.blog.service.UserService;
-import com.blog.service.impl.ArticleServiceImpl;
-import com.blog.service.impl.CategoryServiceImpl;
-import com.blog.service.impl.UserServiceImpl;
 
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -21,13 +18,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @WebServlet(urlPatterns = {"/api/admin", "/api/admin/*"})
 public class AdminApiServlet extends BaseApiServlet {
 
-    private final UserService userService = new UserServiceImpl();
-    private final ArticleService articleService = new ArticleServiceImpl();
-    private final CategoryService categoryService = new CategoryServiceImpl();
+    private final UserService userService;
+    private final ArticleService articleService;
+    private final CategoryService categoryService;
+
+    AdminApiServlet(
+            UserService userService,
+            ArticleService articleService,
+            CategoryService categoryService
+    ) {
+        this.userService = Objects.requireNonNull(userService, "userService 不能为空");
+        this.articleService = Objects.requireNonNull(articleService, "articleService 不能为空");
+        this.categoryService = Objects.requireNonNull(categoryService, "categoryService 不能为空");
+    }
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -72,8 +80,12 @@ public class AdminApiServlet extends BaseApiServlet {
             if ("/articles/batch-delete".equals(path)) {
                 BatchDeleteRequest body = readJson(request, BatchDeleteRequest.class);
                 if (body.ids == null || body.ids.length == 0) throw validation("ids", "请选择文章");
-                if (!articleService.batchDelete(body.ids)) throw badRequest("DELETE_FAILED", "批量删除失败");
-                writeSuccess(response, Map.of("deleted", body.ids.length), "文章已批量删除");
+                try {
+                    int deleted = articleService.batchDelete(body.ids);
+                    writeSuccess(response, Map.of("deleted", deleted), "文章已批量删除");
+                } catch (IllegalArgumentException e) {
+                    throw validation("ids", e.getMessage());
+                }
                 return;
             }
             throw notFound("后台接口不存在");
@@ -166,7 +178,7 @@ public class AdminApiServlet extends BaseApiServlet {
     }
 
     private void categories(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        writeSuccess(response, DtoMapper.toCategoryDtos(categoryService.findAllWithArticleCount()));
+        writeSuccess(response, DtoMapper.toCategoryDtos(categoryService.findAllWithAllArticleCount()));
     }
 
     private void exportArticles(HttpServletResponse response) throws IOException {

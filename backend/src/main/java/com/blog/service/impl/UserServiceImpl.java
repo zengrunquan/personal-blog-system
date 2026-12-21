@@ -1,37 +1,59 @@
 package com.blog.service.impl;
 
-import com.blog.dao.UserDao;
-import com.blog.dao.impl.UserDaoImpl;
 import com.blog.entity.User;
+import com.blog.mapper.MediaMapper;
+import com.blog.mapper.UserMapper;
+import com.blog.service.CacheKeys;
+import com.blog.service.CacheService;
 import com.blog.service.UserService;
-import com.blog.util.PasswordUtil;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import com.blog.util.HtmlEscapeUtil;
+import com.blog.util.PaginationValidator;
+import com.github.pagehelper.PageHelper;
+import com.github.pagehelper.PageInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Objects;
 
 /**
- * 用户服务实现类
- *
- * @author blog-system
+ * 用户服务实现类。
+ * <p>
+ * 使用 MyBatis {@link UserMapper}、Spring {@link BCryptPasswordEncoder} 与 {@code @Transactional}，
+ * 对纯文本昵称/寄语执行 {@link org.springframework.web.util.HtmlUtils#htmlEscape} 防护。
  */
+@Service
 public class UserServiceImpl implements UserService {
 
-    private static final Logger LOGGER = LogManager.getLogger(UserServiceImpl.class);
-    private final UserDao userDao;
+    private static final Logger LOGGER = LoggerFactory.getLogger(UserServiceImpl.class);
 
-    public UserServiceImpl() {
-        this(new UserDaoImpl());
-    }
+    private final UserMapper userMapper;
+    private final MediaMapper mediaMapper;
+    private final BCryptPasswordEncoder passwordEncoder;
+    private final CacheService cacheService;
 
-    public UserServiceImpl(UserDao userDao) {
-        this.userDao = Objects.requireNonNull(userDao, "userDao 不能为空");
+    @Autowired
+    public UserServiceImpl(
+            UserMapper userMapper,
+            MediaMapper mediaMapper,
+            BCryptPasswordEncoder passwordEncoder,
+            CacheService cacheService
+    ) {
+        this.userMapper = Objects.requireNonNull(userMapper, "userMapper 不能为空");
+        this.mediaMapper = Objects.requireNonNull(mediaMapper, "mediaMapper 不能为空");
+        this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder 不能为空");
+        this.cacheService = Objects.requireNonNull(cacheService, "cacheService 不能为空");
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public String register(String username, String password, String nickname, String email) {
-        // 参数验证
         if (username == null || username.trim().isEmpty()) {
             return "用户名不能为空";
         }
@@ -42,57 +64,56 @@ public class UserServiceImpl implements UserService {
             return "昵称不能为空";
         }
 
-        // 用户名格式验证
-        if (username.length() < 3 || username.length() > 20) {
+        String trimmedUsername = username.trim();
+        if (trimmedUsername.length() < 3 || trimmedUsername.length() > 20) {
             return "用户名长度必须在3-20个字符之间";
         }
-        if (!username.matches("^[a-zA-Z0-9_]+$")) {
+        if (!trimmedUsername.matches("^[a-zA-Z0-9_]+$")) {
             return "用户名只能包含字母、数字和下划线";
         }
-
-        // 密码长度验证
         if (password.length() < 6 || password.length() > 20) {
             return "密码长度必须在6-20个字符之间";
         }
 
-        // 检查用户名是否已存在
-        if (userDao.existsByUsername(username)) {
+        String safeNickname = HtmlEscapeUtil.escapePlainText(nickname);
+        if (safeNickname.length() > 50) {
+            return "昵称长度不能超过50个字符";
+        }
+        String safeEmail = email == null ? null : email.trim();
+        if (safeEmail != null && safeEmail.isEmpty()) {
+            safeEmail = null;
+        }
+        if (safeEmail != null && safeEmail.length() > 100) {
+            return "邮箱长度不能超过100个字符";
+        }
+
+        if (userMapper.countByUsername(trimmedUsername) > 0) {
             return "用户名已存在";
         }
 
-        // 新密码必须使用随机盐，避免相同密码在数据库中产生相同哈希。
-        User user = new User(username, PasswordUtil.hash(password), nickname, email);
-        user.setRole(0);  // 普通用户
-        user.setStatus(1); // 正常状态
+        User user = new User(trimmedUsername, passwordEncoder.encode(password), safeNickname, safeEmail);
+        user.setRole(0);
+        user.setStatus(1);
 
-        // 插入数据库
-        boolean success = userDao.insert(user);
-        return success ? null : "注册失败，请稍后重试";
+        int inserted = userMapper.insert(user);
+        return inserted > 0 ? null : "注册失败，请稍后重试";
     }
 
     @Override
     public User login(String username, String password) {
-        if (username == null || password == null) {
+        if (username == null || password == null || password.isEmpty()) {
             return null;
         }
-
-        // 根据用户名查询用户
-        User user = userDao.findByUsername(username);
+        User user = userMapper.selectByUsername(username);
         if (user == null) {
             return null;
         }
-
-        String storedPasswordHash = user.getPassword();
-        if (!PasswordUtil.verify(password, storedPasswordHash)) {
+        if (!verifyBcryptPassword(password, user.getPassword())) {
             return null;
         }
-
-        // 检查用户状态
         if (!Integer.valueOf(1).equals(user.getStatus())) {
-            return null; // 用户已被禁用
+            return null;
         }
-
-        // 清空密码后返回
         user.setPassword(null);
         return user;
     }
@@ -101,82 +122,173 @@ public class UserServiceImpl implements UserService {
     public boolean usernameExists(String username) {
         return username != null
                 && !username.trim().isEmpty()
-                && userDao.findByUsername(username.trim()) != null;
+                && userMapper.countByUsername(username.trim()) > 0;
     }
 
     @Override
     public User findById(Integer id) {
-        User user = userDao.findById(id);
+        if (id == null) {
+            return null;
+        }
+        User user = userMapper.selectById(id);
         if (user != null) {
-            user.setPassword(null); // 不返回密码
+            user.setPassword(null);
         }
         return user;
     }
 
     @Override
     public User findForSession(Integer id) {
-        User user = userDao.findForSession(id);
-        if (user != null) user.setPassword(null);
+        if (id == null) {
+            return null;
+        }
+        User user = userMapper.selectById(id);
+        if (user != null) {
+            user.setPassword(null);
+        }
         return user;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean updateProfile(User user) {
-        return userDao.update(user);
+        if (user == null || user.getId() == null) {
+            return false;
+        }
+        if (user.getNickname() != null) {
+            user.setNickname(HtmlEscapeUtil.escapePlainText(user.getNickname()));
+        }
+        if (user.getBio() != null) {
+            user.setBio(HtmlEscapeUtil.escapeNullablePlainText(user.getBio()));
+        }
+        if (user.getEmail() != null) {
+            String trimmedEmail = user.getEmail().trim();
+            user.setEmail(trimmedEmail.isEmpty() ? null : trimmedEmail);
+        }
+        return userMapper.updateProfile(user) > 0;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean updateAvatar(Integer userId, String avatar) {
-        return userDao.updateAvatar(userId, avatar);
+        if (userId == null) {
+            return false;
+        }
+        return userMapper.updateAvatar(userId, avatar) > 0;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public String changePassword(Integer userId, String oldPassword, String newPassword) {
-        // 参数验证
         if (oldPassword == null || oldPassword.isEmpty()) {
             return "请输入原密码";
         }
         if (newPassword == null || newPassword.length() < 6 || newPassword.length() > 20) {
             return "新密码长度必须在6-20个字符之间";
         }
-
-        // 查询用户
-        User user = userDao.findById(userId);
+        User user = userMapper.selectById(userId);
         if (user == null) {
             return "用户不存在";
         }
-
-        // 校验原密码后写入新的 BCrypt 哈希。
-        if (!PasswordUtil.verify(oldPassword, user.getPassword())) {
+        if (!verifyBcryptPassword(oldPassword, user.getPassword())) {
             return "原密码错误";
         }
+        int updated = userMapper.updatePassword(userId, passwordEncoder.encode(newPassword));
+        return updated > 0 ? null : "修改密码失败";
+    }
 
-        // 更新密码
-        boolean success = userDao.updatePassword(userId, PasswordUtil.hash(newPassword));
-        return success ? null : "修改密码失败";
+    @Override
+    public PageInfo<User> findPage(
+            String keyword,
+            Integer role,
+            Integer status,
+            String sortBy,
+            String sortOrder,
+            int page,
+            int pageSize
+    ) {
+        PaginationValidator.validate(page, pageSize);
+        String trimmedKeyword = keyword == null || keyword.trim().isEmpty() ? null : keyword.trim();
+        PageHelper.startPage(page, pageSize);
+        try {
+            List<User> users = userMapper.selectList(trimmedKeyword, role, status, sortBy, sortOrder);
+            if (users != null) {
+                for (User user : users) {
+                    if (user != null) {
+                        user.setPassword(null);
+                    }
+                }
+            }
+            return new PageInfo<>(users);
+        } finally {
+            PageHelper.clearPage();
+        }
     }
 
     @Override
     public List<User> findByPage(int page, int pageSize) {
-        // 分页参数校验，避免负偏移量或无效查询
-        if (page <= 0) page = 1;
-        if (pageSize <= 0) pageSize = 10;
-        int offset = (page - 1) * pageSize;
-        return userDao.findByPage(offset, pageSize);
+        return findPage(null, null, null, null, null, page, pageSize).getList();
     }
 
     @Override
     public int getTotalCount() {
-        return userDao.getTotalCount();
+        return userMapper.countAll();
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean deleteUser(Integer userId) {
-        return userDao.delete(userId);
+        if (userId == null || userId <= 0) {
+            return false;
+        }
+        mediaMapper.deleteAvatarReferencesByUserId(userId);
+        int deleted = userMapper.deleteById(userId);
+        if (deleted > 0) {
+            evictCategoryCachesAfterCommit();
+            return true;
+        }
+        return false;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean updateStatus(Integer userId, Integer status) {
-        return userDao.updateStatus(userId, status);
+        if (userId == null || status == null) {
+            return false;
+        }
+        return userMapper.updateStatus(userId, status) > 0;
+    }
+
+    private boolean verifyBcryptPassword(String rawPassword, String storedHash) {
+        if (rawPassword == null || rawPassword.isEmpty() || storedHash == null || storedHash.isEmpty()) {
+            return false;
+        }
+        if (!storedHash.startsWith("$2a$")
+                && !storedHash.startsWith("$2b$")
+                && !storedHash.startsWith("$2y$")) {
+            LOGGER.warn("[UserServiceImpl#verifyBcryptPassword] 拒绝非 BCrypt 格式密码哈希，hashLength={}",
+                    storedHash.length());
+            return false;
+        }
+        try {
+            return passwordEncoder.matches(rawPassword, storedHash);
+        } catch (IllegalArgumentException e) {
+            LOGGER.error("[UserServiceImpl#verifyBcryptPassword] BCrypt 密码哈希格式损坏，hashLength={}",
+                    storedHash.length(), e);
+            return false;
+        }
+    }
+
+    private void evictCategoryCachesAfterCommit() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    cacheService.deleteByPrefix(CacheKeys.CATEGORY_PREFIX);
+                }
+            });
+        } else {
+            cacheService.deleteByPrefix(CacheKeys.CATEGORY_PREFIX);
+        }
     }
 }

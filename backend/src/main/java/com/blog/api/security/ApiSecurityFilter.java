@@ -3,9 +3,8 @@ package com.blog.api.security;
 import com.blog.api.response.ApiResponse;
 import com.blog.entity.User;
 import com.blog.service.UserService;
-import com.blog.service.impl.UserServiceImpl;
-import com.blog.util.TransactionException;
 import com.google.gson.Gson;
+import org.springframework.dao.DataAccessException;
 
 import javax.servlet.Filter;
 import javax.servlet.FilterChain;
@@ -26,10 +25,6 @@ public class ApiSecurityFilter implements Filter {
     private final Gson gson = new Gson();
     private final UserService userService;
 
-    public ApiSecurityFilter() {
-        this(new UserServiceImpl());
-    }
-
     public ApiSecurityFilter(UserService userService) {
         this.userService = Objects.requireNonNull(userService, "userService 不能为空");
     }
@@ -48,7 +43,7 @@ public class ApiSecurityFilter implements Filter {
         User loginUser;
         try {
             loginUser = getLoginUser(request);
-        } catch (TransactionException e) {
+        } catch (DataAccessException e) {
             writeError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
                     "AUTH_CHECK_UNAVAILABLE", "账号状态暂时无法核验，请稍后重试");
             return;
@@ -87,14 +82,18 @@ public class ApiSecurityFilter implements Filter {
 
     private User getLoginUser(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
-        if (session == null) return null;
+        if (session == null) {
+            return null;
+        }
         Object value;
         try {
             value = session.getAttribute("loginUser");
         } catch (IllegalStateException e) {
             return null;
         }
-        if (value == null) return null;
+        if (value == null) {
+            return null;
+        }
         if (!(value instanceof SessionIdentity)) {
             invalidate(session);
             return null;

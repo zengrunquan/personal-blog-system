@@ -9,9 +9,7 @@ import com.blog.entity.User;
 import com.blog.service.ArticleService;
 import com.blog.service.CategoryService;
 import com.blog.service.CommentService;
-import com.blog.service.impl.ArticleServiceImpl;
-import com.blog.service.impl.CategoryServiceImpl;
-import com.blog.service.impl.CommentServiceImpl;
+import com.github.pagehelper.PageInfo;
 
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -28,10 +26,6 @@ public class ArticlesApiServlet extends BaseApiServlet {
     private final ArticleService articleService;
     private final CategoryService categoryService;
     private final CommentService commentService;
-
-    public ArticlesApiServlet() {
-        this(new ArticleServiceImpl(), new CategoryServiceImpl(), new CommentServiceImpl());
-    }
 
     ArticlesApiServlet(
             ArticleService articleService,
@@ -95,25 +89,18 @@ public class ArticlesApiServlet extends BaseApiServlet {
     }
 
     private void list(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        int page = intQuery(request, "page", 1, 1, Integer.MAX_VALUE);
+        int page = intQuery(request, "page", 1, 1, 100_000);
         int pageSize = intQuery(request, "pageSize", 8, 1, 50);
         String keyword = request.getParameter("q");
         Integer categoryId = nullableId(request.getParameter("category"));
-        List<Article> articles;
-        int total;
-        if (keyword != null && !keyword.isBlank()) {
-            articles = articleService.search(keyword, page, pageSize);
-            total = articleService.getSearchTotalCount(keyword);
-        } else if (categoryId != null) {
-            articles = articleService.findByCategory(categoryId, page, pageSize);
-            total = articleService.getCountByCategory(categoryId);
-        } else {
-            articles = articleService.findPublished(page, pageSize);
-            total = articleService.getPublishedTotalCount();
-        }
+        PageInfo<Article> pageInfo = articleService.findPublishedPage(
+                categoryId, keyword, request.getParameter("sortBy"), request.getParameter("sortOrder"), page, pageSize
+        );
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("articles", new PageResult<>(DtoMapper.toArticleDtos(articles), page, pageSize, total));
-        data.put("categories", DtoMapper.toCategoryDtos(categoryService.findAllWithArticleCount()));
+        data.put("articles", new PageResult<>(
+                DtoMapper.toArticleDtos(pageInfo.getList()), page, pageSize, (int) pageInfo.getTotal()
+        ));
+        data.put("categories", DtoMapper.toCategoryDtos(categoryService.findAllWithPublishedArticleCount()));
         writeSuccess(response, data);
     }
 
@@ -171,9 +158,16 @@ public class ArticlesApiServlet extends BaseApiServlet {
     private void addComment(HttpServletRequest request, HttpServletResponse response, int articleId)
             throws IOException {
         User user = requireUser(request);
-        if (articleService.findById(articleId) == null) throw notFound("文章不存在");
+        Article article = articleService.findById(articleId);
+        if (article == null) throw notFound("文章不存在");
+        if (!Integer.valueOf(1).equals(article.getStatus())) {
+            if (!user.isAdmin() && !user.getId().equals(article.getUserId())) {
+                throw notFound("文章不存在");
+            }
+            throw badRequest("DRAFT_COMMENT_FORBIDDEN", "草稿文章禁止发表评论");
+        }
         CommentRequest body = readJson(request, CommentRequest.class);
-        String result = commentService.addComment(cleanText(body.content), user.getId(), articleId);
+        String result = commentService.addComment(cleanText(body.content), user.getId(), user.isAdmin(), articleId);
         if (result != null) throw validation("content", result);
         writeCreated(response, Map.of("articleId", articleId), "评论已发表");
     }
