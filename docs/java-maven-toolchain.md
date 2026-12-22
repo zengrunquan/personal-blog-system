@@ -29,7 +29,7 @@
 
 ## 准备当前终端
 
-先安装 JDK 21、MySQL 8.0（或 MariaDB 10.4+）、Node.js 与 pnpm（可选安装 Redis 7；本机无 Redis 时后端会自动平滑降级至本地内存缓存与黑名单，无需额外安装即可零报错启动）。
+先安装 JDK 21、MySQL 8.0（或 MariaDB 10.4+）、Node.js 与 pnpm（可选安装 Redis 7；本机无 Redis 时后端会自动平滑降级至本地内存缓存、黑名单与在线用户统计，无需额外安装即可零报错启动）。
 
 如需在当前 PowerShell 会话临时指定 JDK 21：
 

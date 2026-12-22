@@ -22,7 +22,7 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import { uploadApi } from '@/api/blog'
-import { AppError, type UploadResult } from '@/api/types'
+import { extractAppErrorMessage, type UploadResult } from '@/api/types'
 
 const MAX_BATCH_FILES = 10
 
@@ -163,7 +163,7 @@ async function uploadImage(event: Event): Promise<void> {
   } catch (error) {
     if (!isAlive || editor.value !== currentEditor) return
     uploadStatus.value = ''
-    uploadError.value = error instanceof AppError ? error.message : '图片上传失败'
+    uploadError.value = extractAppErrorMessage(error, '图片上传失败')
     console.error(
       `[DEBUG] ${new Date().toISOString()} [RichTextEditor.uploadImage] 上传失败`,
       error,
@@ -220,7 +220,7 @@ async function uploadFile(event: Event): Promise<void> {
   } catch (error) {
     if (!isAlive || editor.value !== currentEditor) return
     uploadStatus.value = ''
-    uploadError.value = error instanceof AppError ? error.message : '附件上传失败'
+    uploadError.value = extractAppErrorMessage(error, '附件上传失败')
     console.error(`[DEBUG] ${new Date().toISOString()} [RichTextEditor.uploadFile] 上传失败`, error)
   } finally {
     if (isAlive && editor.value === currentEditor) {

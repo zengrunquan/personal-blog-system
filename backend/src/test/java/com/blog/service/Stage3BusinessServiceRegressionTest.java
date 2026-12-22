@@ -109,7 +109,7 @@ class Stage3BusinessServiceRegressionTest {
 
         verify(commentMapper, never()).insert(any());
 
-        // 已发布文章允许评论，且纯文本自动经过 HtmlUtils.htmlEscape 转义
+        // 已发布文章允许评论，且保留纯文本原文入库（避免 Vue 文本插值重复转义导致乱码）
         Article published = new Article();
         published.setId(51);
         published.setUserId(99);
@@ -117,10 +117,10 @@ class Stage3BusinessServiceRegressionTest {
         when(articleMapper.selectById(51)).thenReturn(published);
         when(commentMapper.insert(any(Comment.class))).thenReturn(1);
 
-        assertNull(service.addComment("<script>alert('xss')</script>", 7, false, 51));
+        assertNull(service.addComment("  Spring & Vue <script>alert('xss')</script>  ", 7, false, 51));
         ArgumentCaptor<Comment> commentCaptor = ArgumentCaptor.forClass(Comment.class);
         verify(commentMapper).insert(commentCaptor.capture());
-        assertEquals("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;", commentCaptor.getValue().getContent());
+        assertEquals("Spring & Vue <script>alert('xss')</script>", commentCaptor.getValue().getContent());
     }
 
     @Test
@@ -201,10 +201,10 @@ class Stage3BusinessServiceRegressionTest {
         verify(categoryMapper, times(1)).selectAllWithPublishedArticleCount();
         verify(categoryMapper, times(1)).selectAllWithAllArticleCount();
 
-        // 新增分类后应触发分类缓存失效，再次查询回源数据库，且分类名经过 HtmlUtils.htmlEscape
-        when(categoryMapper.countByName("&lt;Java&gt;")).thenReturn(0);
+        // 新增分类后应触发分类缓存失效，再次查询回源数据库，并保留原文分类名与描述
+        when(categoryMapper.countByName("Java & Spring")).thenReturn(0);
         when(categoryMapper.insert(any(Category.class))).thenReturn(1);
-        assertNull(categoryService.add("<Java>", "<i>描述</i>", 2));
+        assertNull(categoryService.add("  Java & Spring  ", "  C++ <vector> 描述  ", 2));
         categoryService.findAllWithPublishedArticleCount();
         verify(categoryMapper, times(2)).selectAllWithPublishedArticleCount();
 
@@ -268,10 +268,16 @@ class Stage3BusinessServiceRegressionTest {
     }
 
     @Test
-    void plainTextEscapingShouldPreventXssAndRemainIdempotentOnRepeatedUpdates() {
+    void plainTextShouldPreserveRawCharactersAndAutoSummaryShouldUnescapeHtmlEntities() {
         ArticleMapper articleMapper = mock(ArticleMapper.class);
+        CategoryMapper categoryMapper = mock(CategoryMapper.class);
+        Category category = new Category("后端", "desc");
+        category.setId(1);
+        when(categoryMapper.selectById(1)).thenReturn(category);
+
         ArticleService articleService = new ArticleServiceImpl(
                 articleMapper,
+                categoryMapper,
                 mock(CommentMapper.class),
                 mock(MediaMapper.class),
                 mock(MediaReferenceService.class),
@@ -279,21 +285,78 @@ class Stage3BusinessServiceRegressionTest {
         );
         Article article = new Article();
         article.setId(12);
-        article.setTitle("A & B <script>");
-        article.setSummary("摘要 \"1\" & <tag>");
-        article.setContent("<p>正文</p>");
+        article.setTitle("  Spring & MyBatis <List>  ");
+        article.setSummary("  摘要 \"1\" & 'test'  ");
+        article.setContent("<p>正文 &amp; 示例</p>");
         article.setCategoryId(1);
         article.setUserId(2);
         when(articleMapper.update(any(Article.class))).thenReturn(1);
 
         assertNull(articleService.update(article));
-        assertEquals("A &amp; B &lt;script&gt;", article.getTitle());
-        assertEquals("摘要 &quot;1&quot; &amp; &lt;tag&gt;", article.getSummary());
+        assertEquals("Spring & MyBatis <List>", article.getTitle());
+        assertEquals("摘要 \"1\" & 'test'", article.getSummary());
 
-        // 二次保存已转义文本，不得出现 &amp;amp; 重复编码
-        assertNull(articleService.update(article));
-        assertEquals("A &amp; B &lt;script&gt;", article.getTitle());
-        assertEquals("摘要 &quot;1&quot; &amp; &lt;tag&gt;", article.getSummary());
+        // 自动摘要应先还原 OWASP 清洗产生的实体再截断，不得把 &amp; 暴露到卡片或截断实体
+        Article autoSummaryArticle = new Article();
+        autoSummaryArticle.setId(13);
+        autoSummaryArticle.setTitle("自动摘要验证");
+        autoSummaryArticle.setSummary("   ");
+        autoSummaryArticle.setContent("<p>Spring &amp; Vue &quot;实战&quot; 笔记</p>");
+        autoSummaryArticle.setCategoryId(1);
+        autoSummaryArticle.setUserId(2);
+        assertNull(articleService.update(autoSummaryArticle));
+        assertEquals("Spring & Vue \"实战\" 笔记", autoSummaryArticle.getSummary());
+
+        // HtmlEscapeUtil 在面向 HTML 输出上下文时仍保持幂等转义能力
+        assertEquals("A &amp; B &lt;tag&gt;", com.blog.util.HtmlEscapeUtil.escapePlainText("A & B <tag>"));
+        assertEquals("A &amp; B &lt;tag&gt;", com.blog.util.HtmlEscapeUtil.escapePlainText("A &amp; B &lt;tag&gt;"));
+    }
+
+    @Test
+    void articleValidationShouldRejectSanitizedEmptyContentMissingCategoryAndReturn404OnMissingUpdate() {
+        ArticleMapper articleMapper = mock(ArticleMapper.class);
+        CategoryMapper categoryMapper = mock(CategoryMapper.class);
+        Category existingCategory = new Category("技术", "desc");
+        existingCategory.setId(1);
+        when(categoryMapper.selectById(1)).thenReturn(existingCategory);
+        when(categoryMapper.selectById(999)).thenReturn(null);
+
+        ArticleService articleService = new ArticleServiceImpl(
+                articleMapper,
+                categoryMapper,
+                mock(CommentMapper.class),
+                mock(MediaMapper.class),
+                mock(MediaReferenceService.class),
+                mock(CacheService.class)
+        );
+
+        // 1. 纯脚本标签经白名单清洗后为空，必须拒绝保存为空白文章
+        Article scriptOnly = new Article();
+        scriptOnly.setTitle("脚本测试");
+        scriptOnly.setContent("<script>alert(1)</script>");
+        scriptOnly.setCategoryId(1);
+        scriptOnly.setUserId(2);
+        assertEquals("文章内容不能为空", articleService.publish(scriptOnly));
+
+        // 2. 不存在的分类 ID 必须提前返回明确提示，不撞外键抛 500
+        Article missingCategory = new Article();
+        missingCategory.setTitle("正常标题");
+        missingCategory.setContent("<p>正常正文</p>");
+        missingCategory.setCategoryId(999);
+        missingCategory.setUserId(2);
+        assertEquals("所选分类不存在", articleService.publish(missingCategory));
+
+        // 3. 并发更新已被删除的文章返回 0 行 -> 抛出 404 BusinessException 而非 500
+        Article vanished = new Article();
+        vanished.setId(88);
+        vanished.setTitle("已删文章");
+        vanished.setContent("<p>正文</p>");
+        vanished.setCategoryId(1);
+        vanished.setUserId(2);
+        when(articleMapper.update(any(Article.class))).thenReturn(0);
+        BusinessException notFoundEx = assertThrows(BusinessException.class, () -> articleService.update(vanished));
+        assertEquals(404, notFoundEx.getStatus());
+        assertEquals("NOT_FOUND", notFoundEx.getCode());
     }
 
     @Test

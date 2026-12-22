@@ -21,10 +21,12 @@ import com.blog.service.ArticleExportService;
 import com.blog.service.ArticleService;
 import com.blog.service.CategoryService;
 import com.blog.service.CommentService;
+import com.blog.service.OnlineUserService;
 import com.blog.service.TokenBlacklistService;
 import com.blog.service.UserService;
 import com.blog.service.impl.ArticleExportServiceImpl;
 import com.blog.service.impl.CommentServiceImpl;
+import com.blog.service.impl.OnlineUserServiceImpl;
 import com.blog.service.impl.TokenBlacklistServiceImpl;
 import com.blog.util.PaginationValidator;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -83,6 +85,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
@@ -544,17 +547,17 @@ class Stage5ControllerMvcIntegrationTest {
 
         verify(commentMapper, never()).insert(any());
 
-        // 5. 评论已发布文章 -> 201 Created 且纯文本经过 HtmlUtils.htmlEscape
+        // 5. 评论已发布文章 -> 201 Created 且保留原文纯文本入库
         mockMvc.perform(post("/api/articles/52/comments")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"content\":\"<b>写得很好</b>\"}"))
+                        .content("{\"content\":\"Spring & Vue 写得很好\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.articleId").value(52));
 
         ArgumentCaptor<Comment> captor = ArgumentCaptor.forClass(Comment.class);
         verify(commentMapper).insert(captor.capture());
-        assertEquals("&lt;b&gt;写得很好&lt;/b&gt;", captor.getValue().getContent());
+        assertEquals("Spring & Vue 写得很好", captor.getValue().getContent());
 
         // 6. 删除评论权限：非本人 -> 403，作者本人 -> 200
         Comment commentBy99 = new Comment("hello", 99, 52);
@@ -820,6 +823,7 @@ class Stage5ControllerMvcIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.stats.users").value(8))
+                .andExpect(jsonPath("$.data.stats.online").value(greaterThanOrEqualTo(1)))
                 .andExpect(jsonPath("$.data.recentArticles", hasSize(1)));
 
         PageInfo<User> userPage = new PageInfo<>(List.of(normalUser));
@@ -1114,7 +1118,7 @@ class Stage5ControllerMvcIntegrationTest {
         @Bean
         ObjectMapper objectMapper() {
             ObjectMapper mapper = new ObjectMapper();
-            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+            SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX");
             format.setTimeZone(TimeZone.getTimeZone("Asia/Shanghai"));
             mapper.setDateFormat(format);
             return mapper;
@@ -1164,6 +1168,11 @@ class Stage5ControllerMvcIntegrationTest {
         @Bean
         TokenBlacklistService tokenBlacklistService(Clock clock) {
             return new TokenBlacklistServiceImpl(null, clock, 30);
+        }
+
+        @Bean
+        OnlineUserService onlineUserService(Clock clock) {
+            return new OnlineUserServiceImpl(null, clock, 30, 30);
         }
 
         @Bean

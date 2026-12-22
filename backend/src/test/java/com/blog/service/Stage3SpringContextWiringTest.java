@@ -55,6 +55,7 @@ class Stage3SpringContextWiringTest {
             assertNotNull(context.getBean(CommentService.class));
             assertNotNull(context.getBean(CacheService.class));
             assertNotNull(context.getBean(TokenBlacklistService.class));
+            assertNotNull(context.getBean(OnlineUserService.class));
             assertNotNull(context.getBean(AttachmentDownloadNameService.class));
             assertNotNull(context.getBean(MediaReferenceService.class));
             assertNotNull(context.getBean(MediaUploadService.class));

@@ -7,6 +7,7 @@ import com.blog.entity.User;
 import com.blog.exception.BusinessException;
 import com.blog.security.JwtPrincipal;
 import com.blog.security.JwtTokenProvider;
+import com.blog.service.OnlineUserService;
 import com.blog.service.TokenBlacklistService;
 import com.blog.service.UserService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
@@ -48,13 +50,15 @@ public class AuthInterceptor implements HandlerInterceptor {
     private final TokenBlacklistService tokenBlacklistService;
     private final UserService userService;
     private final ObjectMapper objectMapper;
+    private final OnlineUserService onlineUserService;
 
     @Autowired
     public AuthInterceptor(
             JwtTokenProvider jwtTokenProvider,
             TokenBlacklistService tokenBlacklistService,
             UserService userService,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            @Nullable OnlineUserService onlineUserService
     ) {
         this.jwtTokenProvider = Objects.requireNonNull(jwtTokenProvider, "jwtTokenProvider 不能为空");
         this.tokenBlacklistService = Objects.requireNonNull(
@@ -62,6 +66,16 @@ public class AuthInterceptor implements HandlerInterceptor {
         );
         this.userService = Objects.requireNonNull(userService, "userService 不能为空");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
+        this.onlineUserService = onlineUserService;
+    }
+
+    public AuthInterceptor(
+            JwtTokenProvider jwtTokenProvider,
+            TokenBlacklistService tokenBlacklistService,
+            UserService userService,
+            ObjectMapper objectMapper
+    ) {
+        this(jwtTokenProvider, tokenBlacklistService, userService, objectMapper, null);
     }
 
     @Override
@@ -141,6 +155,9 @@ public class AuthInterceptor implements HandlerInterceptor {
 
             // 下游仅读取本次经数据库实时核验的权威用户实体，不信任令牌中的静态角色或资料快照。
             CurrentPrincipal.set(request, currentUser, token);
+            if (onlineUserService != null) {
+                onlineUserService.markOnline(currentUser.getId());
+            }
         }
 
         User authenticatedUser = CurrentPrincipal.optional(request);

@@ -22,7 +22,7 @@ public class ArticleSaveRequest {
     @Size(max = 500, message = "文章摘要不能超过500个字符")
     private String summary;
 
-    @Size(max = 500, message = "封面地址不能超过500个字符")
+    @Size(max = 255, message = "封面地址不能超过255个字符")
     private String coverImage;
 
     @NotNull(message = "请选择文章分类")

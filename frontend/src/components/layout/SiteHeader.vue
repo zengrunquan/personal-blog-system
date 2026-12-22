@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { LogOut, Menu, PenLine, Search, UserRound, X } from 'lucide-vue-next'
 import { useSessionStore } from '@/stores/session'
@@ -11,6 +11,16 @@ const query = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const open = ref(false)
 
 const accountLabel = computed(() => session.user?.nickname || session.user?.username || '我的主页')
+
+watch(
+  () => route.fullPath,
+  () => {
+    // 路由切换或 401 强制跳登录时自动收起移动端抽屉，并保持顶栏搜索框与 URL 查询词同步。
+    open.value = false
+    query.value =
+      route.name === 'articles' && typeof route.query.q === 'string' ? route.query.q : ''
+  },
+)
 
 async function search(): Promise<void> {
   const q = query.value.trim()
@@ -33,7 +43,12 @@ async function logout(): Promise<void> {
 <template>
   <header class="site-header">
     <div class="page-container header-inner">
-      <RouterLink class="brand" :to="{ name: 'home' }" aria-label="个人博客首页">
+      <RouterLink
+        class="brand"
+        :to="{ name: 'home' }"
+        aria-label="个人博客首页"
+        @click="open = false"
+      >
         <PenLine :size="23" stroke-width="1.8" />
         <span>个人博客</span>
       </RouterLink>

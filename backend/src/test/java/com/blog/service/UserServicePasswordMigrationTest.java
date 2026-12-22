@@ -41,7 +41,7 @@ public class UserServicePasswordMigrationTest {
     }
 
     @Test
-    public void registerShouldStoreBcryptPasswordAndEscapeNickname() {
+    public void registerShouldStoreBcryptPasswordAndNormalizePlainNickname() {
         UserMapper userMapper = mock(UserMapper.class);
         when(userMapper.countByUsername("new_user")).thenReturn(0);
         when(userMapper.insert(any(User.class))).thenReturn(1);
@@ -50,7 +50,7 @@ public class UserServicePasswordMigrationTest {
         String result = service.register(
                 "new_user",
                 "StrongPass123!",
-                "<b>新用户</b>",
+                "  Tom & Jerry  ",
                 "new@example.com"
         );
 
@@ -58,7 +58,7 @@ public class UserServicePasswordMigrationTest {
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(userMapper).insert(userCaptor.capture());
         assertTrue(PasswordUtil.verify("StrongPass123!", userCaptor.getValue().getPassword()));
-        assertEquals("&lt;b&gt;新用户&lt;/b&gt;", userCaptor.getValue().getNickname());
+        assertEquals("Tom & Jerry", userCaptor.getValue().getNickname());
     }
 
     @Test

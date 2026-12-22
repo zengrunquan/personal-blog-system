@@ -108,3 +108,13 @@ export class AppError extends Error {
     this.name = 'AppError'
   }
 }
+
+/**
+ * 优先提取服务端 fieldErrors 首条具体校验原因，避免仅提示泛化的“参数校验失败”。
+ */
+export function extractAppErrorMessage(caught: unknown, fallback: string): string {
+  if (!(caught instanceof AppError)) return fallback
+  const details = caught.fieldErrors ? Object.values(caught.fieldErrors) : []
+  const firstDetail = details.find((item) => typeof item === 'string' && item.trim().length > 0)
+  return firstDetail?.trim() || caught.message || fallback
+}

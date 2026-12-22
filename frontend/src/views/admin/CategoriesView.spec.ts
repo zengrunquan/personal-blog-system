@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/vue'
+import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { adminApi } from '@/api/blog'
+import { AppError } from '@/api/types'
 import CategoriesView from './CategoriesView.vue'
 
 vi.mock('@/api/blog', () => ({
@@ -42,7 +43,12 @@ function inputValue(label: string): string {
 
 describe('CategoriesView legacy route intent', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     vi.mocked(adminApi.categories).mockResolvedValue([category])
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it('通过 create 查询参数打开新增表单', async () => {
@@ -62,5 +68,62 @@ describe('CategoriesView legacy route intent', () => {
     expect(await screen.findByRole('button', { name: '更新分类' })).toBeTruthy()
     expect(inputValue('分类名称')).toBe('技术随笔')
     expect(inputValue('说明')).toBe('开发与架构')
+  })
+
+  it('编辑后收起表单再点新增分类应重置为创建模式而非覆盖旧分类', async () => {
+    const router = await routerFor('/admin/categories')
+    vi.mocked(adminApi.createCategory).mockResolvedValue({ created: true })
+
+    render(CategoriesView, { global: { plugins: [router] } })
+    await screen.findByText('技术随笔')
+
+    await fireEvent.click(screen.getByRole('button', { name: '编辑分类' }))
+    expect(screen.getByRole('button', { name: '更新分类' })).toBeTruthy()
+    expect(inputValue('分类名称')).toBe('技术随笔')
+
+    await fireEvent.click(screen.getByRole('button', { name: /收起表单/ }))
+    await fireEvent.click(screen.getByRole('button', { name: /新增分类/ }))
+
+    expect(screen.getByRole('button', { name: '创建分类' })).toBeTruthy()
+    expect(inputValue('分类名称')).toBe('')
+
+    await fireEvent.update(screen.getByLabelText('分类名称'), '新分类')
+    await fireEvent.click(screen.getByRole('button', { name: '创建分类' }))
+
+    await waitFor(() => {
+      expect(adminApi.createCategory).toHaveBeenCalledWith({
+        name: '新分类',
+        description: '',
+        sortOrder: 0,
+      })
+      expect(adminApi.updateCategory).not.toHaveBeenCalled()
+    })
+  })
+
+  it('保存展示 fieldErrors 具体提示，删除失败时关闭确认弹窗并展示报错', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const router = await routerFor('/admin/categories?create=1')
+    vi.mocked(adminApi.createCategory).mockRejectedValueOnce(
+      new AppError('参数校验失败', 'VALIDATION_ERROR', { name: '分类名称已存在' }, 400),
+    )
+    vi.mocked(adminApi.deleteCategory).mockRejectedValueOnce(
+      new AppError('删除失败，请稍后重试', 'DELETE_FAILED', undefined, 400),
+    )
+
+    render(CategoriesView, { global: { plugins: [router] } })
+    await screen.findByRole('button', { name: '创建分类' })
+
+    await fireEvent.update(screen.getByLabelText('分类名称'), '技术随笔')
+    await fireEvent.click(screen.getByRole('button', { name: '创建分类' }))
+    expect(await screen.findByText('分类名称已存在')).toBeTruthy()
+
+    await fireEvent.click(screen.getByRole('button', { name: '删除分类' }))
+    await fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(screen.getByText('删除失败，请稍后重试')).toBeTruthy()
+    })
+    expect(errorSpy).toHaveBeenCalledTimes(2)
   })
 })

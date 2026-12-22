@@ -9,6 +9,7 @@ import { AppError } from '@/api/types'
 import PageState from '@/components/common/PageState.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { useSessionStore } from '@/stores/session'
+import { formatServerDate, formatServerDateTime } from '@/utils/date'
 import { extractManagedAttachmentFileName } from '@/utils/download'
 
 const route = useRoute()
@@ -22,6 +23,7 @@ const commentText = ref('')
 const commentError = ref('')
 const submitting = ref(false)
 const deleteId = ref<number | null>(null)
+const deletingComment = ref(false)
 const downloadingFile = ref('')
 const downloadMessage = ref('')
 const downloadError = ref('')
@@ -149,9 +151,11 @@ async function submitComment(): Promise<void> {
 }
 
 async function confirmDeleteComment(): Promise<void> {
-  if (deleteId.value === null) return
+  if (deleteId.value === null || deletingComment.value) return
   const targetId = id.value
   const targetCommentId = deleteId.value
+  deletingComment.value = true
+  commentError.value = ''
   try {
     await publicApi.deleteComment(targetCommentId)
     if (disposed || id.value !== targetId) return
@@ -159,11 +163,16 @@ async function confirmDeleteComment(): Promise<void> {
     await load()
   } catch (caught) {
     if (disposed || id.value !== targetId) return
+    deleteId.value = null
     commentError.value = caught instanceof AppError ? caught.message : '评论删除失败'
     console.error(
       `[DEBUG] ${new Date().toISOString()} [ArticleDetailView.deleteComment] 删除失败`,
       caught,
     )
+  } finally {
+    if (!disposed) {
+      deletingComment.value = false
+    }
   }
 }
 
@@ -202,11 +211,7 @@ onBeforeUnmount(() => {
           <h1>{{ article.title }}</h1>
           <p v-if="article.summary" class="article-deck">{{ article.summary }}</p>
           <div class="article-byline">
-            <span
-              ><Clock3 :size="16" />{{
-                article.createTime ? new Date(article.createTime).toLocaleDateString('zh-CN') : ''
-              }}</span
-            >
+            <span><Clock3 :size="16" />{{ formatServerDate(article.createTime, '') }}</span>
             <span><Eye :size="16" />{{ article.viewCount ?? 0 }} 次阅读</span>
             <span><MessageCircle :size="16" />{{ comments.length }} 条评论</span>
           </div>
@@ -265,7 +270,7 @@ onBeforeUnmount(() => {
             <div>
               <header>
                 <strong>{{ comment.userNickname || comment.username || '读者' }}</strong
-                ><time>{{ new Date(comment.createTime).toLocaleString('zh-CN') }}</time>
+                ><time>{{ formatServerDateTime(comment.createTime, '') }}</time>
               </header>
               <p>{{ comment.content }}</p>
             </div>
@@ -286,6 +291,7 @@ onBeforeUnmount(() => {
       :open="deleteId !== null"
       title="删除这条评论？"
       message="删除后无法恢复。"
+      :busy="deletingComment"
       @cancel="deleteId = null"
       @confirm="confirmDeleteComment"
     />

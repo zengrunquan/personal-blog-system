@@ -4,7 +4,7 @@ import { Pencil, Plus, Trash2, X } from 'lucide-vue-next'
 import { useRoute } from 'vue-router'
 import { adminApi } from '@/api/blog'
 import type { Category } from '@/api/types'
-import { AppError } from '@/api/types'
+import { extractAppErrorMessage } from '@/api/types'
 import AdminLayout from '@/components/layout/AdminLayout.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import PageState from '@/components/common/PageState.vue'
@@ -25,6 +25,16 @@ function resetForm(): void {
   form.sortOrder = 0
   editingId.value = null
   formOpen.value = false
+}
+function toggleCreateForm(): void {
+  if (formOpen.value) {
+    resetForm()
+    return
+  }
+  // 新增入口必须先清空历史编辑态，防止编辑后收起再点新增误覆盖旧分类。
+  resetForm()
+  error.value = ''
+  formOpen.value = true
 }
 function edit(category: Category): void {
   editingId.value = category.id
@@ -55,7 +65,7 @@ async function load(): Promise<void> {
       routeIntentApplied.value = true
     }
   } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '分类加载失败'
+    error.value = extractAppErrorMessage(caught, '分类加载失败')
     console.error(`[DEBUG] ${new Date().toISOString()} [CategoriesView.load] 加载失败`, caught)
   } finally {
     loading.value = false
@@ -79,21 +89,23 @@ async function submit(): Promise<void> {
     resetForm()
     await load()
   } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '分类保存失败'
+    error.value = extractAppErrorMessage(caught, '分类保存失败')
     console.error(`[DEBUG] ${new Date().toISOString()} [CategoriesView.submit] 保存失败`, caught)
   } finally {
     busy.value = false
   }
 }
 async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
+  if (!deleteTarget.value || busy.value) return
   busy.value = true
+  error.value = ''
   try {
     await adminApi.deleteCategory(deleteTarget.value.id)
     deleteTarget.value = null
     await load()
   } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '分类删除失败'
+    deleteTarget.value = null
+    error.value = extractAppErrorMessage(caught, '分类删除失败')
     console.error(`[DEBUG] ${new Date().toISOString()} [CategoriesView.delete] 删除失败`, caught)
   } finally {
     busy.value = false
@@ -105,7 +117,7 @@ onMounted(() => void load())
 <template>
   <AdminLayout title="分类管理" description="维护文章归档结构与显示顺序。">
     <template #actions
-      ><button class="button button--primary" type="button" @click="formOpen = !formOpen">
+      ><button class="button button--primary" type="button" @click="toggleCreateForm">
         <X v-if="formOpen" :size="16" /><Plus v-else :size="16" />{{
           formOpen ? '收起表单' : '新增分类'
         }}

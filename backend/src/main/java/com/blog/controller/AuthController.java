@@ -8,6 +8,7 @@ import com.blog.dto.RegisterRequest;
 import com.blog.entity.User;
 import com.blog.exception.BusinessException;
 import com.blog.security.JwtTokenProvider;
+import com.blog.service.OnlineUserService;
 import com.blog.service.TokenBlacklistService;
 import com.blog.service.UserService;
 import com.blog.vo.AuthTokenVo;
@@ -19,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -48,18 +50,21 @@ public class AuthController {
     private final UserService userService;
     private final JwtTokenProvider jwtTokenProvider;
     private final TokenBlacklistService tokenBlacklistService;
+    private final OnlineUserService onlineUserService;
 
     @Autowired
     public AuthController(
             UserService userService,
             JwtTokenProvider jwtTokenProvider,
-            TokenBlacklistService tokenBlacklistService
+            TokenBlacklistService tokenBlacklistService,
+            @Nullable OnlineUserService onlineUserService
     ) {
         this.userService = Objects.requireNonNull(userService, "userService 不能为空");
         this.jwtTokenProvider = Objects.requireNonNull(jwtTokenProvider, "jwtTokenProvider 不能为空");
         this.tokenBlacklistService = Objects.requireNonNull(
                 tokenBlacklistService, "tokenBlacklistService 不能为空"
         );
+        this.onlineUserService = onlineUserService;
     }
 
     /**
@@ -109,6 +114,9 @@ public class AuthController {
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
         }
         String token = jwtTokenProvider.generateToken(user);
+        if (onlineUserService != null) {
+            onlineUserService.markOnline(user.getId());
+        }
         AuthTokenVo vo = new AuthTokenVo(
                 token,
                 jwtTokenProvider.getExpireSeconds(),
@@ -159,6 +167,9 @@ public class AuthController {
         if (token != null) {
             Duration remainingTtl = jwtTokenProvider.getRemainingTtl(token);
             tokenBlacklistService.blacklist(token, remainingTtl);
+        }
+        if (onlineUserService != null) {
+            onlineUserService.markOffline(currentUser.getId());
         }
         LOGGER.info("[AuthController#logout] 用户已安全退出，userId={}", currentUser.getId());
         return ApiResponse.success(Map.of("authenticated", false), "已安全退出");

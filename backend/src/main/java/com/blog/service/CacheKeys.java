@@ -20,6 +20,9 @@ public final class CacheKeys {
     /** JWT 注销黑名单键前缀 */
     public static final String TOKEN_BLACKLIST_PREFIX = "blog:jwt:blacklist:";
 
+    /** 活跃在线用户滑动窗口 ZSet 键 */
+    public static final String ONLINE_USERS_KEY = "blog:online:users";
+
     private CacheKeys() {
     }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AlertTriangle, X } from 'lucide-vue-next'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     open: boolean
     title: string
@@ -11,14 +11,24 @@ withDefaults(
   }>(),
   { confirmLabel: '确认删除', busy: false },
 )
-defineEmits<{ confirm: []; cancel: [] }>()
+const emit = defineEmits<{ confirm: []; cancel: [] }>()
+
+function handleCancel(): void {
+  if (!props.busy) emit('cancel')
+}
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="dialog-backdrop" @click.self="$emit('cancel')">
+    <div v-if="open" class="dialog-backdrop" @click.self="handleCancel">
       <section class="dialog" role="alertdialog" aria-modal="true" :aria-label="title">
-        <button class="dialog-close" type="button" aria-label="关闭" @click="$emit('cancel')">
+        <button
+          class="dialog-close"
+          type="button"
+          aria-label="关闭"
+          :disabled="busy"
+          @click="handleCancel"
+        >
           <X :size="20" />
         </button>
         <AlertTriangle class="dialog-icon" :size="30" />

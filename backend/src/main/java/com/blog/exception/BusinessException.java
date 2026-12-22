@@ -88,10 +88,13 @@ public class BusinessException extends RuntimeException {
      * @return 400 {@link ErrorCode#VALIDATION_ERROR} 异常
      */
     public static BusinessException validation(String field, String message) {
+        String resolvedMessage = (message == null || message.isBlank())
+                ? ErrorCode.VALIDATION_ERROR.getDefaultMessage()
+                : message;
         return new BusinessException(
                 ErrorCode.VALIDATION_ERROR,
-                ErrorCode.VALIDATION_ERROR.getDefaultMessage(),
-                Collections.singletonMap(field, message)
+                resolvedMessage,
+                Collections.singletonMap(field, resolvedMessage)
         );
     }
 

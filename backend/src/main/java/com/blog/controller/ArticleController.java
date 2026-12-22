@@ -295,6 +295,9 @@ public class ArticleController {
         if (message.contains("分类")) {
             return "categoryId";
         }
+        if (message.contains("封面")) {
+            return "coverImage";
+        }
         return "content";
     }
 }

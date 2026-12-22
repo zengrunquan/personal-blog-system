@@ -2,7 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { Camera, Save } from 'lucide-vue-next'
 import { meApi } from '@/api/blog'
-import { AppError } from '@/api/types'
+import { extractAppErrorMessage } from '@/api/types'
 import PageState from '@/components/common/PageState.vue'
 import UserTabs from '@/components/user/UserTabs.vue'
 import { siteConfig } from '@/config/site'
@@ -26,7 +26,7 @@ async function load(): Promise<void> {
     form.bio = profile.bio ?? ''
     avatarPreview.value = profile.avatar ?? ''
   } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '资料加载失败'
+    error.value = extractAppErrorMessage(caught, '资料加载失败')
   } finally {
     loading.value = false
   }
@@ -45,7 +45,7 @@ async function submit(): Promise<void> {
     session.setUser(user)
     success.value = '个人资料已保存'
   } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '资料保存失败'
+    error.value = extractAppErrorMessage(caught, '资料保存失败')
     console.error(`[DEBUG] ${new Date().toISOString()} [ProfileEditView.submit] 保存失败`, caught)
   } finally {
     busy.value = false
@@ -58,13 +58,14 @@ async function uploadAvatar(event: Event): Promise<void> {
   if (!file) return
   avatarBusy.value = true
   error.value = ''
+  success.value = ''
   try {
     const result = await meApi.avatar(file)
     avatarPreview.value = result.url
     await session.bootstrap(true)
     success.value = '头像已更新'
   } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '头像上传失败'
+    error.value = extractAppErrorMessage(caught, '头像上传失败')
     console.error(
       `[DEBUG] ${new Date().toISOString()} [ProfileEditView.uploadAvatar] 上传失败`,
       caught,

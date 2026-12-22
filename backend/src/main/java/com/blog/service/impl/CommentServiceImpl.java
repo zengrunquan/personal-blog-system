@@ -68,7 +68,7 @@ public class CommentServiceImpl implements CommentService {
             return "评论内容不能超过1000个字符";
         }
 
-        String safeContent = HtmlEscapeUtil.escapePlainText(trimmed);
+        String safeContent = HtmlEscapeUtil.normalizePlainText(trimmed);
         Comment comment = new Comment(safeContent, userId, articleId);
         int inserted = commentMapper.insert(comment);
         return inserted > 0 ? null : "发表评论失败";

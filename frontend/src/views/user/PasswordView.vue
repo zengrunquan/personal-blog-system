@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue'
 import { KeyRound } from 'lucide-vue-next'
 import { meApi } from '@/api/blog'
-import { AppError } from '@/api/types'
+import { extractAppErrorMessage } from '@/api/types'
 import UserTabs from '@/components/user/UserTabs.vue'
 
 const form = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
@@ -13,8 +13,8 @@ const busy = ref(false)
 async function submit(): Promise<void> {
   error.value = ''
   success.value = ''
-  if (form.newPassword.length < 6) {
-    error.value = '新密码至少 6 位'
+  if (form.newPassword.length < 6 || form.newPassword.length > 20) {
+    error.value = '新密码长度必须在6-20个字符之间'
     return
   }
   if (form.newPassword !== form.confirmPassword) {
@@ -29,7 +29,7 @@ async function submit(): Promise<void> {
     form.confirmPassword = ''
     success.value = '密码修改成功，下次登录请使用新密码'
   } catch (caught) {
-    error.value = caught instanceof AppError ? caught.message : '密码修改失败'
+    error.value = extractAppErrorMessage(caught, '密码修改失败')
     console.error(`[DEBUG] ${new Date().toISOString()} [PasswordView.submit] 修改失败`, caught)
   } finally {
     busy.value = false
@@ -67,6 +67,7 @@ async function submit(): Promise<void> {
           class="form-control"
           type="password"
           minlength="6"
+          maxlength="20"
           autocomplete="new-password"
           required
         />

@@ -14,6 +14,7 @@ import { AppError } from '@/api/types'
 import PageState from '@/components/common/PageState.vue'
 import UserTabs from '@/components/user/UserTabs.vue'
 import { siteConfig } from '@/config/site'
+import { formatServerDate } from '@/utils/date'
 
 const profile = ref<User | null>(null)
 const loading = ref(true)
@@ -62,9 +63,7 @@ onMounted(() => void load())
           <div>
             <dt><CalendarDays :size="17" />加入时间</dt>
             <dd>
-              {{
-                profile.createTime ? new Date(profile.createTime).toLocaleDateString('zh-CN') : '—'
-              }}
+              {{ formatServerDate(profile.createTime) }}
             </dd>
           </div>
           <div>

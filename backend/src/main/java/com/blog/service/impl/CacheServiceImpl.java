@@ -1,5 +1,6 @@
 package com.blog.service.impl;
 
+import com.blog.service.CacheKeys;
 import com.blog.service.CacheService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -14,6 +15,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -24,20 +27,28 @@ import java.util.concurrent.atomic.AtomicLong;
  * 基于 Redis 的热点数据缓存实现，内置无 Redis 环境自动降级与熔断冷却恢复机制。
  * <p>
  * 当 Redis 不可用时，首次失败记录警告日志并进入可配置冷却期（默认 30 秒），
- * 期间直接读写本地 TTL 内存缓存，避免每次请求承受连接超时与异常堆栈刷屏；
- * 冷却期满后自动探测 Redis 恢复。
+ * 期间读写本地 TTL 内存缓存并登记待补删的 Redis 键/前缀；
+ * 冷却期满恢复 Redis 后先补发失效删除并清空降级本地缓存，避免双向陈旧脏读。
  */
 @Service
 public class CacheServiceImpl implements CacheService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CacheServiceImpl.class);
     private static final int MAX_LOCAL_ENTRIES = 512;
+    private static final int MAX_PENDING_EVICTIONS = 256;
+    private static final List<String> KNOWN_CATEGORY_KEYS = List.of(
+            CacheKeys.CATEGORIES_ALL,
+            CacheKeys.CATEGORIES_PUBLIC_COUNTS,
+            CacheKeys.CATEGORIES_ADMIN_COUNTS
+    );
 
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final long cooldownMillis;
     private final ConcurrentHashMap<String, LocalCacheEntry> localCache = new ConcurrentHashMap<>();
+    private final Set<String> pendingRedisKeyEvictions = ConcurrentHashMap.newKeySet();
+    private final Set<String> pendingRedisPrefixEvictions = ConcurrentHashMap.newKeySet();
     private final AtomicLong redisUnavailableUntilMillis = new AtomicLong(0L);
 
     @Autowired
@@ -104,7 +115,9 @@ public class CacheServiceImpl implements CacheService {
 
         if (canTryRedis()) {
             try {
+                flushPendingRedisEvictions();
                 redisTemplate.opsForValue().set(key, json, ttl);
+                pendingRedisKeyEvictions.remove(key);
                 markRedisHealthy();
                 localCache.remove(key);
                 return;
@@ -124,10 +137,15 @@ public class CacheServiceImpl implements CacheService {
         if (canTryRedis()) {
             try {
                 redisTemplate.delete(key);
+                pendingRedisKeyEvictions.remove(key);
                 markRedisHealthy();
+                return;
             } catch (RuntimeException e) {
                 markRedisUnavailable("delete", key, e);
             }
+        }
+        if (redisTemplate != null) {
+            recordPendingKeyEviction(key);
         }
     }
 
@@ -139,14 +157,16 @@ public class CacheServiceImpl implements CacheService {
         localCache.keySet().removeIf(k -> k.startsWith(prefix));
         if (canTryRedis()) {
             try {
-                Set<String> keys = redisTemplate.keys(prefix + "*");
-                if (keys != null && !keys.isEmpty()) {
-                    redisTemplate.delete(keys);
-                }
+                evictRedisByPrefix(prefix);
+                pendingRedisPrefixEvictions.remove(prefix);
                 markRedisHealthy();
+                return;
             } catch (RuntimeException e) {
                 markRedisUnavailable("deleteByPrefix", prefix, e);
             }
+        }
+        if (redisTemplate != null) {
+            recordPendingPrefixEviction(prefix);
         }
     }
 
@@ -158,11 +178,12 @@ public class CacheServiceImpl implements CacheService {
     private String readRaw(String key) {
         if (canTryRedis()) {
             try {
+                // 冷却恢复切回 Redis 前先补删降级期间产生的失效键，防止读回陈旧 Redis 缓存。
+                flushPendingRedisEvictions();
                 String value = redisTemplate.opsForValue().get(key);
                 markRedisHealthy();
-                if (value != null) {
-                    return value;
-                }
+                // Redis 健康时以 Redis 为权威结果（未命中直接返回 null），不得跌落读陈旧 localCache。
+                return value;
             } catch (RuntimeException e) {
                 markRedisUnavailable("get", key, e);
             }
@@ -176,6 +197,46 @@ public class CacheServiceImpl implements CacheService {
             return null;
         }
         return entry.payload;
+    }
+
+    private void evictRedisByPrefix(String prefix) {
+        if (CacheKeys.CATEGORY_PREFIX.equals(prefix)) {
+            redisTemplate.delete(KNOWN_CATEGORY_KEYS);
+            return;
+        }
+        Set<String> keys = redisTemplate.keys(prefix + "*");
+        if (keys != null && !keys.isEmpty()) {
+            redisTemplate.delete(keys);
+        }
+    }
+
+    private void flushPendingRedisEvictions() {
+        if (!pendingRedisPrefixEvictions.isEmpty()) {
+            List<String> prefixes = new ArrayList<>(pendingRedisPrefixEvictions);
+            for (String prefix : prefixes) {
+                evictRedisByPrefix(prefix);
+                pendingRedisPrefixEvictions.remove(prefix);
+            }
+        }
+        if (!pendingRedisKeyEvictions.isEmpty()) {
+            List<String> keys = new ArrayList<>(pendingRedisKeyEvictions);
+            redisTemplate.delete(keys);
+            keys.forEach(pendingRedisKeyEvictions::remove);
+        }
+    }
+
+    private void recordPendingKeyEviction(String key) {
+        if (pendingRedisKeyEvictions.size() >= MAX_PENDING_EVICTIONS) {
+            pendingRedisKeyEvictions.clear();
+        }
+        pendingRedisKeyEvictions.add(key);
+    }
+
+    private void recordPendingPrefixEviction(String prefix) {
+        if (pendingRedisPrefixEvictions.size() >= MAX_PENDING_EVICTIONS) {
+            pendingRedisPrefixEvictions.clear();
+        }
+        pendingRedisPrefixEvictions.add(prefix);
     }
 
     private void putLocal(String key, String payload, Duration ttl) {
@@ -196,7 +257,8 @@ public class CacheServiceImpl implements CacheService {
     private void markRedisHealthy() {
         long previous = redisUnavailableUntilMillis.getAndSet(0L);
         if (previous > 0L) {
-            LOGGER.info("[CacheServiceImpl] Redis 连接已恢复，缓存服务切回 Redis 模式");
+            localCache.clear();
+            LOGGER.info("[CacheServiceImpl] Redis 连接已恢复，缓存服务切回 Redis 模式并已清理降级本地缓存");
         }
     }
 

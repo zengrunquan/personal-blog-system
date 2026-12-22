@@ -10,11 +10,12 @@ import {
 } from 'vue-router'
 import { Eye, Save } from 'lucide-vue-next'
 import DOMPurify from 'dompurify'
-import { articleApi, publicApi } from '@/api/blog'
+import { articleApi, mediaApi, publicApi } from '@/api/blog'
 import type { Article, Category } from '@/api/types'
 import { AppError } from '@/api/types'
 import PageState from '@/components/common/PageState.vue'
 import RichTextEditor from '@/components/editor/RichTextEditor.vue'
+import { extractManagedAttachmentFileName } from '@/utils/download'
 
 type ArticleForm = Pick<
   Article,
@@ -71,6 +72,9 @@ const saved = ref(false)
 const savedArticleId = ref<number | null>(null)
 const navigationBusy = ref(false)
 const uploading = ref(false)
+const previewDownloading = ref('')
+const previewDownloadMessage = ref('')
+const previewDownloadError = ref('')
 const sessionId = ref(0)
 const loadedTargetKey = ref<string | null>(null)
 const safePreview = computed(() => DOMPurify.sanitize(form.content))
@@ -106,6 +110,9 @@ function resetSession(): void {
   preview.value = false
   dirty.value = false
   uploading.value = false
+  previewDownloading.value = ''
+  previewDownloadMessage.value = ''
+  previewDownloadError.value = ''
   loadedTargetKey.value = null
 }
 
@@ -284,6 +291,44 @@ const editorUploadHandler = computed(() => {
   }
 })
 
+async function handlePreviewBodyClick(event: MouseEvent): Promise<void> {
+  const targetEl = event.target
+  if (!(targetEl instanceof Element)) return
+  const link = targetEl.closest('a')
+  if (!link) return
+
+  const fileName = extractManagedAttachmentFileName(link.getAttribute('href'))
+  if (!fileName) return
+
+  // 编辑器预览区同样拦截受管附件链接，走携带 JWT 的 Blob 下载，避免裸跳 API 返回 401 JSON。
+  event.preventDefault()
+  if (previewDownloading.value) return
+
+  const downloadSession = sessionId.value
+  const downloadTarget = target.value
+  const fallbackName = link.textContent?.replace(/^下载附件：/, '').trim() || fileName
+  previewDownloading.value = fileName
+  previewDownloadMessage.value = ''
+  previewDownloadError.value = ''
+  try {
+    const savedName = await mediaApi.downloadAttachment(fileName, fallbackName)
+    if (!isCurrentSession(downloadSession, downloadTarget)) return
+    previewDownloadMessage.value = `附件「${savedName}」已开始下载`
+  } catch (caught) {
+    if (!isCurrentSession(downloadSession, downloadTarget)) return
+    previewDownloadError.value =
+      caught instanceof AppError ? caught.message : '附件下载失败，请稍后重试'
+    console.error(
+      `[DEBUG] ${new Date().toISOString()} [EditorView.handlePreviewBodyClick] 预览附件下载失败`,
+      caught,
+    )
+  } finally {
+    if (isCurrentSession(downloadSession, downloadTarget)) {
+      previewDownloading.value = ''
+    }
+  }
+}
+
 function handleBeforeUnload(event: BeforeUnloadEvent): void {
   if (saved.value || (!dirty.value && !uploading.value && !busy.value)) return
   event.preventDefault()
@@ -404,7 +449,20 @@ onBeforeUnmount(() => {
         </p>
         <h1>{{ form.title || '未命名文章' }}</h1>
         <p v-if="form.summary" class="preview-summary">{{ form.summary }}</p>
-        <div class="preview-body" v-html="safePreview"></div>
+        <p v-if="previewDownloading" class="preview-download-status" role="status">
+          正在下载受保护附件…
+        </p>
+        <p
+          v-else-if="previewDownloadMessage"
+          class="form-success preview-download-status"
+          role="status"
+        >
+          {{ previewDownloadMessage }}
+        </p>
+        <p v-if="previewDownloadError" class="form-error preview-download-status" role="alert">
+          {{ previewDownloadError }}
+        </p>
+        <div class="preview-body" @click="handlePreviewBodyClick" v-html="safePreview"></div>
       </article>
       <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
       <p v-if="navigationError && !saved" class="form-error" role="alert">

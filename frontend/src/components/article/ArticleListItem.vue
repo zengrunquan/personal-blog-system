@@ -2,11 +2,12 @@
 import { Bookmark, Clock3, Eye, MessageCircle } from 'lucide-vue-next'
 import { computed } from 'vue'
 import type { Article } from '@/api/types'
+import { parseServerDate } from '@/utils/date'
 
 const props = defineProps<{ article: Article }>()
 
 const date = computed(() => {
-  const value = props.article.createTime ? new Date(props.article.createTime) : new Date()
+  const value = parseServerDate(props.article.createTime) ?? new Date()
   return {
     day: String(value.getDate()).padStart(2, '0'),
     monthYear: `${value.getMonth() + 1}月 ${value.getFullYear()}`,

@@ -66,6 +66,10 @@ class ErrorCodeAndBusinessExceptionTest {
         assertEquals("标题不能为空", validationEx.getFieldErrors().get("title"));
         assertThrows(UnsupportedOperationException.class,
                 () -> validationEx.getFieldErrors().put("extra", "nope"));
+
+        BusinessException singleFieldEx = BusinessException.validation("oldPassword", "原密码错误");
+        assertEquals("原密码错误", singleFieldEx.getMessage());
+        assertEquals("原密码错误", singleFieldEx.getFieldErrors().get("oldPassword"));
     }
 
     @Test

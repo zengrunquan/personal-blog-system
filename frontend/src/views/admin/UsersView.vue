@@ -9,6 +9,7 @@ import AppPagination from '@/components/common/AppPagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import PageState from '@/components/common/PageState.vue'
 import { useSessionStore } from '@/stores/session'
+import { formatServerDate } from '@/utils/date'
 import { fetchPageWithFallback } from '@/utils/pagination'
 
 const PAGE_SIZE = 15
@@ -236,9 +237,7 @@ onBeforeUnmount(() => {
                   >
                 </td>
                 <td data-label="加入时间">
-                  {{
-                    user.createTime ? new Date(user.createTime).toLocaleDateString('zh-CN') : '—'
-                  }}
+                  {{ formatServerDate(user.createTime) }}
                 </td>
                 <td data-label="操作">
                   <div v-if="user.id !== session.user?.id" class="table-actions">

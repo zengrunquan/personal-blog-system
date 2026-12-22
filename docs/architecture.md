@@ -12,7 +12,7 @@ frontend/src/
 ├── router/       # Vue Router 4 与双角色权限守卫
 ├── stores/       # Pinia 会话状态（含多标签页同步与 401 恢复）与消息提示
 ├── styles/       # 设计令牌（tokens.css）与全局样式
-├── utils/        # Content-Disposition 文件名解析、历史附件链接兼容、分页辅助
+├── utils/        # Content-Disposition 文件名解析、历史附件链接兼容、统一日期解析、分页辅助
 └── views/        # 公共端、认证页、用户中心与管理后台页面
 
 backend/src/main/java/com/blog/
@@ -47,7 +47,7 @@ RequestLoggingFilter（注入 X-Request-Id 与 SLF4J MDC，分级记录耗时与
   ▼
 WebMvcConfig CORS 白名单校验（禁用通配符 *，暴露 Content-Disposition）
   ▼
-AuthInterceptor（JWT 验签 → 黑名单检查 → DB 实时核验 status/role/auth_version）
+AuthInterceptor（JWT 验签 → 黑名单检查 → DB 实时核验 status/role/auth_version → 刷新在线心跳）
   ▼
 @RestController → @Valid 参数校验 → Service (@Transactional + Redis/降级缓存) → MyBatis Mapper XML → MySQL
   ▼
@@ -87,10 +87,10 @@ POST /api/uploads/files/batch ──┘         ├─ 原子写入 <上传根�
 
 ## 安全边界
 
-- **无状态 JWT + 实时撤权**：登录签发 `jjwt 0.11.5` 令牌，客户端通过 `Authorization: Bearer <token>` 传递（天然防 CSRF）。注销后按剩余 TTL 写入黑名单（优先 Redis，无 Redis 自动降级本地内存黑名单）；`AuthInterceptor` 每次受保护请求均实时查库校验 `status = 1`、当前 `role` 与 `auth_version`，禁号、删号或降权即时生效；核验查库失败返回 `503 AUTH_CHECK_UNAVAILABLE`。
+- **无状态 JWT + 实时撤权与活跃在线统计**：登录签发 `jjwt 0.11.5` 令牌，客户端通过 `Authorization: Bearer <token>` 传递（天然防 CSRF）。注销后按剩余 TTL 写入黑名单（优先 Redis，无 Redis 自动降级本地内存黑名单）；`AuthInterceptor` 每次受保护请求均实时查库校验 `status = 1`、当前 `role` 与 `auth_version`，禁号、删号或降权即时生效；核验查库失败返回 `503 AUTH_CHECK_UNAVAILABLE`。通过 `OnlineUserService` 维护 30 分钟滑动窗口活跃在线用户统计（优先 Redis ZSet，无 Redis 自动降级本地内存），注销、禁号或删号时即时下线。
 - **双角色 RBAC 与归属校验**：`/api/admin/**` 由拦截器与控制器双重限制为管理员（`role = 1`），普通用户访问返回 `403 ADMIN_REQUIRED`；文章与评论修改/删除在服务端校验作者或管理员身份；他人草稿详情与评论探测统一返回 `404`。
 - **输入校验与防注入**：全量 MyBatis XML 使用 `#{}` 绑定参数（零 `${}`），列表列排序通过 `<choose>` 白名单映射防 SQL 注入；请求体统一启用 Hibernate Validator（`@Valid`）与分页边界保护。
-- **密码与 XSS 防护**：密码统一使用 Spring `BCryptPasswordEncoder`（成本因子 12）；纯文本字段使用 `HtmlUtils.htmlEscape`，富文本在服务端经 OWASP Java HTML Sanitizer 白名单清洗，前端展示前再经 `DOMPurify` 过滤。
+- **密码与 XSS 防护**：密码统一使用 Spring `BCryptPasswordEncoder`（成本因子 12）；纯文本字段原文归一化存储，前端展示由 Vue 文本插值自动防 XSS（工具层保留 `HtmlUtils.htmlEscape` 供 HTML 上下文转义），避免数据库与导出报表出现 HTML 实体乱码；富文本在服务端经 OWASP Java HTML Sanitizer 白名单清洗，前端展示前再经 `DOMPurify` 过滤。
 - **脱敏与配置外部化**：控制器只返回 `com.blog.vo.*`，绝不暴露密码哈希或内部实体；数据库、Redis、JWT 密钥与 CORS 白名单全部支持环境变量外部化，本地敏感覆盖文件（`application-local.yml`、`db.properties`、`.env`）、备份与 `docs/uploads/` 均由 `.gitignore` 排除。
 
 ## 设计系统

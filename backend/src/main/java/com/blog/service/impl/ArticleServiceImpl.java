@@ -2,7 +2,9 @@ package com.blog.service.impl;
 
 import com.blog.api.support.HtmlContentSanitizer;
 import com.blog.entity.Article;
+import com.blog.exception.BusinessException;
 import com.blog.mapper.ArticleMapper;
+import com.blog.mapper.CategoryMapper;
 import com.blog.mapper.CommentMapper;
 import com.blog.mapper.MediaMapper;
 import com.blog.media.service.MediaReferenceService;
@@ -41,6 +43,7 @@ public class ArticleServiceImpl implements ArticleService {
     private static final Logger LOGGER = LoggerFactory.getLogger(ArticleServiceImpl.class);
 
     private final ArticleMapper articleMapper;
+    private final CategoryMapper categoryMapper;
     private final CommentMapper commentMapper;
     private final MediaMapper mediaMapper;
     private final MediaReferenceService mediaReferenceService;
@@ -49,12 +52,34 @@ public class ArticleServiceImpl implements ArticleService {
     @Autowired
     public ArticleServiceImpl(
             ArticleMapper articleMapper,
+            CategoryMapper categoryMapper,
             CommentMapper commentMapper,
             MediaMapper mediaMapper,
             MediaReferenceService mediaReferenceService,
             CacheService cacheService
     ) {
         this.articleMapper = Objects.requireNonNull(articleMapper, "articleMapper 不能为空");
+        this.categoryMapper = Objects.requireNonNull(categoryMapper, "categoryMapper 不能为空");
+        this.commentMapper = Objects.requireNonNull(commentMapper, "commentMapper 不能为空");
+        this.mediaMapper = Objects.requireNonNull(mediaMapper, "mediaMapper 不能为空");
+        this.mediaReferenceService = Objects.requireNonNull(
+                mediaReferenceService, "mediaReferenceService 不能为空"
+        );
+        this.cacheService = Objects.requireNonNull(cacheService, "cacheService 不能为空");
+    }
+
+    /**
+     * 兼容不校验分类存在性的轻量单测构造器。
+     */
+    public ArticleServiceImpl(
+            ArticleMapper articleMapper,
+            CommentMapper commentMapper,
+            MediaMapper mediaMapper,
+            MediaReferenceService mediaReferenceService,
+            CacheService cacheService
+    ) {
+        this.articleMapper = Objects.requireNonNull(articleMapper, "articleMapper 不能为空");
+        this.categoryMapper = null;
         this.commentMapper = Objects.requireNonNull(commentMapper, "commentMapper 不能为空");
         this.mediaMapper = Objects.requireNonNull(mediaMapper, "mediaMapper 不能为空");
         this.mediaReferenceService = Objects.requireNonNull(
@@ -82,15 +107,26 @@ public class ArticleServiceImpl implements ArticleService {
             return "用户未登录";
         }
 
-        String safeTitle = HtmlEscapeUtil.escapePlainText(article.getTitle());
+        String safeTitle = HtmlEscapeUtil.normalizePlainText(article.getTitle());
         if (safeTitle.length() > 200) {
             return "文章标题不能超过200个字符";
         }
+        String coverError = validateCoverImage(article.getCoverImage());
+        if (coverError != null) {
+            return coverError;
+        }
+        if (categoryMapper != null && categoryMapper.selectById(article.getCategoryId()) == null) {
+            return "所选分类不存在";
+        }
         article.setTitle(safeTitle);
 
-        // 富文本在 Service 边界统一通过 OWASP 白名单清洗，避免绕过入口写入可执行标记。
-        article.setContent(HtmlContentSanitizer.sanitize(article.getContent()));
-        article.setSummary(buildSafeSummary(article.getSummary(), article.getContent()));
+        // 富文本在 Service 边界统一通过 OWASP 白名单清洗，清洗后仍须包含有效文本或媒体，防止纯脚本标签入空文。
+        String sanitizedContent = HtmlContentSanitizer.sanitize(article.getContent());
+        if (!hasMeaningfulContent(sanitizedContent)) {
+            return "文章内容不能为空";
+        }
+        article.setContent(sanitizedContent);
+        article.setSummary(buildSafeSummary(article.getSummary(), sanitizedContent));
         if (article.getStatus() == null) {
             article.setStatus(1);
         }
@@ -153,17 +189,28 @@ public class ArticleServiceImpl implements ArticleService {
             return "请选择文章分类";
         }
 
-        String safeTitle = HtmlEscapeUtil.escapePlainText(article.getTitle());
+        String safeTitle = HtmlEscapeUtil.normalizePlainText(article.getTitle());
         if (safeTitle.length() > 200) {
             return "文章标题不能超过200个字符";
         }
+        String coverError = validateCoverImage(article.getCoverImage());
+        if (coverError != null) {
+            return coverError;
+        }
+        if (categoryMapper != null && categoryMapper.selectById(article.getCategoryId()) == null) {
+            return "所选分类不存在";
+        }
         article.setTitle(safeTitle);
-        article.setContent(HtmlContentSanitizer.sanitize(article.getContent()));
-        article.setSummary(buildSafeSummary(article.getSummary(), article.getContent()));
+        String sanitizedContent = HtmlContentSanitizer.sanitize(article.getContent());
+        if (!hasMeaningfulContent(sanitizedContent)) {
+            return "文章内容不能为空";
+        }
+        article.setContent(sanitizedContent);
+        article.setSummary(buildSafeSummary(article.getSummary(), sanitizedContent));
 
         int updated = articleMapper.update(article);
         if (updated <= 0) {
-            throw new IllegalStateException("更新文章失败，文章不存在，articleId=" + article.getId());
+            throw BusinessException.notFound("文章不存在");
         }
         mediaReferenceService.syncArticleReferences(
                 article.getId(),
@@ -335,19 +382,44 @@ public class ArticleServiceImpl implements ArticleService {
         return articleMapper.selectAllForExport();
     }
 
+    private static String validateCoverImage(String coverImage) {
+        if (coverImage != null && coverImage.trim().length() > 255) {
+            return "封面地址不能超过255个字符";
+        }
+        return null;
+    }
+
+    private static boolean hasMeaningfulContent(String sanitizedHtml) {
+        if (sanitizedHtml == null || sanitizedHtml.trim().isEmpty()) {
+            return false;
+        }
+        // 允许纯图片或附件链接作为有效正文，但纯空白或全被白名单剥离的非法脚本不得入库。
+        String lower = sanitizedHtml.toLowerCase();
+        if (lower.contains("<img") || lower.contains("<a ")) {
+            return true;
+        }
+        String plain = HtmlEscapeUtil.unescapeToPlainText(sanitizedHtml.replaceAll("<[^>]+>", " "))
+                .replace('\u00A0', ' ')
+                .trim();
+        return !plain.isEmpty();
+    }
+
     private String buildSafeSummary(String providedSummary, String sanitizedHtmlContent) {
         if (providedSummary != null && !providedSummary.trim().isEmpty()) {
-            String escaped = HtmlEscapeUtil.escapePlainText(providedSummary);
-            return escaped.length() <= 500 ? escaped : escaped.substring(0, 500);
+            String normalized = HtmlEscapeUtil.normalizePlainText(providedSummary);
+            return normalized.length() <= 500 ? normalized : normalized.substring(0, 500);
         }
-        String plainText = sanitizedHtmlContent == null
+        // 先剥离标签并还原 OWASP 清洗器产生的实体，再按纯文本安全截断，避免实体被拦腰劈断或渲染乱码。
+        String stripped = sanitizedHtmlContent == null
                 ? ""
-                : sanitizedHtmlContent.replaceAll("<[^>]+>", "").trim();
-        String truncated = plainText.length() > 200
-                ? plainText.substring(0, 200) + "..."
-                : plainText;
-        String escaped = HtmlEscapeUtil.escapePlainText(truncated);
-        return escaped.length() <= 500 ? escaped : escaped.substring(0, 500);
+                : sanitizedHtmlContent.replaceAll("<[^>]+>", " ");
+        String plainText = HtmlEscapeUtil.unescapeToPlainText(stripped)
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (plainText.length() > 200) {
+            return plainText.substring(0, 200) + "...";
+        }
+        return plainText;
     }
 
     private void evictCategoryCachesAfterCommit() {

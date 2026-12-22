@@ -75,11 +75,11 @@ public class CategoryServiceImpl implements CategoryService {
         if (name == null || name.trim().isEmpty()) {
             return "分类名称不能为空";
         }
-        String safeName = HtmlEscapeUtil.escapePlainText(name);
+        String safeName = HtmlEscapeUtil.normalizePlainText(name);
         if (safeName.length() > 50) {
             return "分类名称不能超过50个字符";
         }
-        String safeDescription = HtmlEscapeUtil.escapeNullablePlainText(description);
+        String safeDescription = HtmlEscapeUtil.normalizeNullablePlainText(description);
         if (safeDescription != null && safeDescription.length() > 200) {
             return "分类描述不能超过200个字符";
         }
@@ -149,11 +149,11 @@ public class CategoryServiceImpl implements CategoryService {
         if (category.getName() == null || category.getName().trim().isEmpty()) {
             return "分类名称不能为空";
         }
-        String safeName = HtmlEscapeUtil.escapePlainText(category.getName());
+        String safeName = HtmlEscapeUtil.normalizePlainText(category.getName());
         if (safeName.length() > 50) {
             return "分类名称不能超过50个字符";
         }
-        String safeDescription = HtmlEscapeUtil.escapeNullablePlainText(category.getDescription());
+        String safeDescription = HtmlEscapeUtil.normalizeNullablePlainText(category.getDescription());
         if (safeDescription != null && safeDescription.length() > 200) {
             return "分类描述不能超过200个字符";
         }

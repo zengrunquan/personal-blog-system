@@ -21,7 +21,7 @@
 在 `frontend/` 目录下可执行前端下载与文件名解析回归测试：
 
 ```powershell
-pnpm test src/api/http.spec.ts src/views/public/ArticleDetailView.spec.ts
+pnpm test src/api/http.spec.ts src/views/public/ArticleDetailView.spec.ts src/views/user/EditorView.spec.ts
 ```
 
 上述测试覆盖 MockMvc 下载响应、权限拦截、原名解析、RFC 5987 编码、503 查库故障前置拦截与前端 Blob 下载解析，但不替代真实浏览器落盘保存与独立数据库全链路核对。完整后端回归可执行 `.\mvnw.cmd test "-Dblog.test.media.database=false"`。
@@ -38,6 +38,7 @@ pnpm test src/api/http.spec.ts src/views/public/ArticleDetailView.spec.ts
 | 原名缺失或无效的旧附件 | 回退为稳定 UUID 文件名，正常下载 |
 | 同名不同内容附件 | 各自内容独立准确，URL 与物理存储名不冲突 |
 | 正文含旧上下文前缀附件链接 | 前端自动识别 `/personal_blog_system_war_exploded/api/files/.../download` 并以 JWT Blob 下载 |
+| 编辑器预览模式点击受管附件 | 预览区拦截点击并走 JWT Blob 下载，不裸跳接口返回 `401` JSON |
 | 重启 JAR / 重建容器后下载 | 文件仍来自持久化目录或数据卷，字节内容一致 |
 
 浏览器可能为本地已存在的同名文件追加序号或替换操作系统禁止字符，排查时应结合响应头区分浏览器行为与服务端行为。

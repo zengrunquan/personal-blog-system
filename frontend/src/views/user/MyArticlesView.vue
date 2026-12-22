@@ -8,6 +8,7 @@ import AppPagination from '@/components/common/AppPagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import PageState from '@/components/common/PageState.vue'
 import UserTabs from '@/components/user/UserTabs.vue'
+import { formatServerDate } from '@/utils/date'
 import { fetchPageWithFallback } from '@/utils/pagination'
 
 const PAGE_SIZE = 10
@@ -52,7 +53,7 @@ async function changePage(next: number): Promise<void> {
 
 async function confirmDelete(): Promise<void> {
   const targetId = deleteTarget.value?.id
-  if (!targetId) return
+  if (!targetId || deleting.value) return
   deleting.value = true
   error.value = ''
   try {
@@ -128,11 +129,7 @@ onBeforeUnmount(() => {
                   >
                 </td>
                 <td data-label="更新时间">
-                  {{
-                    new Date(article.updateTime || article.createTime || '').toLocaleDateString(
-                      'zh-CN',
-                    )
-                  }}
+                  {{ formatServerDate(article.updateTime || article.createTime) }}
                 </td>
                 <td data-label="操作">
                   <div class="table-actions">

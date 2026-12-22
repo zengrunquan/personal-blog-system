@@ -54,7 +54,7 @@ SpringBoot 2.7.18 (内嵌 Tomcat :8080)
   ├── RequestLoggingFilter（全局请求日志 + X-Request-Id MDC）
   ├── AuthInterceptor（JWT 验签 + 黑名单校验 + DB auth_version 实时撤权 + 双角色 RBAC）
   ├── 8 个 @RestController（Auth / Home / Article / Category / Comment / Me / Media / Admin）
-  ├── Service 接口 + Impl（@Transactional 声明式事务 + Redis 缓存与无 Redis 自动降级）
+  ├── Service 接口 + Impl（@Transactional 声明式事务 + Redis 缓存/在线统计与无 Redis 自动降级）
   └── MyBatis Mapper + XML（LEFT JOIN + ResultMap + 动态 SQL + 白名单列排序 + PageHelper）
         ▼
 MySQL 8.0 / MariaDB 10.4+（6 张表 + 完整外键约束） & 本地持久化上传目录
@@ -63,7 +63,7 @@ MySQL 8.0 / MariaDB 10.4+（6 张表 + 完整外键约束） & 本地持久化�
 - **双角色与全链路鉴权**：区分普通用户（`role = 0`）与管理员（`role = 1`）。未登录可浏览公开文章与分类；登录用户可发文章、管理草稿与个人资料、发表与删除本人评论、上传头像/图片/附件并下载受保护附件；管理员可访问 `/api/admin/**` 管理全部用户、文章、分类与报表导出，禁用或删除账号会递增 `auth_version` 使旧 JWT 即时失效。
 - **完整业务与列表能力**：涵盖首页、文章、分类、评论、个人中心、媒体管理与管理后台；公开文章支持分类与关键词组合筛选；公开文章、后台文章、后台用户三页均支持前后端联动按列升序/降序切换（后端 `<choose>` 白名单映射防 SQL 注入）；分页统一使用 PageHelper 并带边界校验。
 - **三场景文件上传与双格式报表导出**：基于 Spring `MultipartFile` + `@RequestParam` 实现（1）头像单文件上传、（2）单图片/单附件上传、（3）多图片/多附件批量上传（最多 10 个，支持失败补偿）；受保护附件通过 JWT + Axios Blob 登录下载并返回 RFC 5987 中文原始文件名；管理后台支持 **CSV（UTF-8 BOM + 公式首字符防护）** 与 **Excel（`.xlsx`，Apache POI `XSSFWorkbook`）** 双格式导出。
-- **安全与工程规范**：全量 MyBatis `#{} ` 参数绑定（零 `${}`）、Spring `BCryptPasswordEncoder` 密码加密、纯文本 `HtmlUtils.htmlEscape` 与富文本 OWASP Sanitizer + 前端 `DOMPurify` 双重 XSS 防护、JWT Bearer 天然防 CSRF、CORS 显式白名单、`ErrorCode` 全局错误码、SLF4J 分级日志、无 Redis 自动降级回退（无本地 Redis 环境也可零报错运行）；全部业务服务采用 **Service 构造器依赖注入** 与接口/实现分离，便于单测替换与容器托管。
+- **安全与工程规范**：全量 MyBatis `#{} ` 参数绑定（零 `${}`）、Spring `BCryptPasswordEncoder` 密码加密、纯文本原文归一化存储并由前端 Vue 文本插值自动防 XSS（工具层保留 `HtmlUtils.htmlEscape` 供 HTML 上下文转义）、富文本服务端 OWASP Sanitizer + 前端 `DOMPurify` 双重 XSS 防护、JWT Bearer 天然防 CSRF、CORS 显式白名单、`ErrorCode` 全局错误码、SLF4J 分级日志、无 Redis 自动降级回退（缓存、黑名单与活跃在线统计在无本地 Redis 环境下均可零报错运行）；全部业务服务采用 **Service 构造器依赖注入** 与接口/实现分离，便于单测替换与容器托管。
 - **仓库洁净规范**：`.gitignore` 明确排除 `node_modules/`、`target/`、`dist/`、`frontend/dist/`、`.idea/`、`*.iml`、`*.class`、`*.log`、`*.docx`、本地敏感配置（`application-local.yml`、`db.properties`、`.env`）及运行时上传目录 `docs/uploads/`，确保仅提交源码、SQL 脚本与工程文档。
 
 ## 数据库说明
@@ -128,7 +128,7 @@ personal-blog-system/
 │       ├── router/                   # Vue Router 4 与双角色权限守卫
 │       ├── stores/                   # Pinia 会话与 Toast 状态管理
 │       ├── styles/                   # 全局与设计令牌样式（tokens.css）
-│       ├── utils/                    # 下载文件名解析与分页辅助工具
+│       ├── utils/                    # 下载文件名解析、日期格式化与分页辅助工具
 │       └── views/                    # 公开页、认证页、用户中心与管理后台视图
 ├── database/migrations/              # 历史库增量迁移 SQL
 ├── docs/                             # API 文档、Postman 集合与运维手册
@@ -151,7 +151,7 @@ personal-blog-system/
 | --- | --- | --- |
 | `DB_URL` | `jdbc:mysql://localhost:3306/personal_blog?...` | JDBC 数据库连接地址 |
 | `DB_USERNAME` / `DB_PASSWORD` | `root` / 空 | 数据库账号与密码（严禁在代码中硬编码） |
-| `REDIS_HOST` / `REDIS_PORT` | `localhost` / `6379` | Redis 地址（本地无 Redis 时自动降级至内存实现） |
+| `REDIS_HOST` / `REDIS_PORT` | `localhost` / `6379` | Redis 地址（本地无 Redis 时自动降级至本地内存缓存、黑名单与在线统计） |
 | `JWT_SECRET` | 开发占位密钥 | JWT 签名密钥（生产环境须替换为 ≥32 字节强密钥） |
 | `CORS_ALLOWED_ORIGINS` | 本地前端白名单 | 允许跨域的 Origin 白名单（禁止使用 `*`） |
 | `BLOG_UPLOAD_DIR` | 默认源码目录 `docs/uploads` | 上传持久化目录（容器/外部部署必须显式指定） |

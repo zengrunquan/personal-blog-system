@@ -14,6 +14,7 @@ import com.blog.exception.BusinessException;
 import com.blog.service.ArticleExportService;
 import com.blog.service.ArticleService;
 import com.blog.service.CategoryService;
+import com.blog.service.OnlineUserService;
 import com.blog.service.UserService;
 import com.blog.util.UploadFileDownloadUtil;
 import com.blog.vo.AdminDashboardVo;
@@ -28,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -75,13 +77,15 @@ public class AdminController {
     private final ArticleService articleService;
     private final CategoryService categoryService;
     private final ArticleExportService articleExportService;
+    private final OnlineUserService onlineUserService;
 
     @Autowired
     public AdminController(
             UserService userService,
             ArticleService articleService,
             CategoryService categoryService,
-            ArticleExportService articleExportService
+            ArticleExportService articleExportService,
+            @Nullable OnlineUserService onlineUserService
     ) {
         this.userService = Objects.requireNonNull(userService, "userService 不能为空");
         this.articleService = Objects.requireNonNull(articleService, "articleService 不能为空");
@@ -89,6 +93,7 @@ public class AdminController {
         this.articleExportService = Objects.requireNonNull(
                 articleExportService, "articleExportService 不能为空"
         );
+        this.onlineUserService = onlineUserService;
     }
 
     /**
@@ -101,11 +106,12 @@ public class AdminController {
     @Operation(summary = "获取管理后台仪表盘数据")
     public ApiResponse<AdminDashboardVo> dashboard(HttpServletRequest request) {
         requireAdmin(request);
+        int onlineUsers = onlineUserService == null ? 0 : onlineUserService.countOnlineUsers();
         AdminDashboardVo.AdminStatsVo stats = new AdminDashboardVo.AdminStatsVo(
                 userService.getTotalCount(),
                 articleService.getAllTotalCount(),
                 categoryService.getTotalCount(),
-                0
+                onlineUsers
         );
         AdminDashboardVo vo = new AdminDashboardVo(
                 stats,
@@ -188,6 +194,9 @@ public class AdminController {
         if (!userService.updateStatus(id, body.getStatus())) {
             throw new BusinessException(ErrorCode.UPDATE_FAILED, "状态更新失败");
         }
+        if (Integer.valueOf(0).equals(body.getStatus()) && onlineUserService != null) {
+            onlineUserService.markOffline(id);
+        }
         LOGGER.info("[AdminController#updateUserStatus] 用户状态已更新，targetUserId={}，status={}，adminId={}",
                 id, body.getStatus(), admin.getId());
         return ApiResponse.success(Map.of("id", id, "status", body.getStatus()), "用户状态已更新");
@@ -212,6 +221,9 @@ public class AdminController {
         }
         if (!userService.deleteUser(id)) {
             throw new BusinessException(ErrorCode.DELETE_FAILED, "用户删除失败");
+        }
+        if (onlineUserService != null) {
+            onlineUserService.markOffline(id);
         }
         LOGGER.info("[AdminController#deleteUser] 用户已删除，targetUserId={}，adminId={}", id, admin.getId());
         return ApiResponse.success(Map.of("id", id), "删除成功");
@@ -403,7 +415,7 @@ public class AdminController {
                 safeSortOrder(body.getSortOrder())
         );
         if (result != null) {
-            throw BusinessException.validation("name", result);
+            throw BusinessException.validation(resolveCategoryErrorField(result), result);
         }
         LOGGER.info("[AdminController#createCategory] 分类创建成功，name={}，adminId={}",
                 body.getName(), admin.getId());
@@ -436,7 +448,7 @@ public class AdminController {
 
         String result = categoryService.update(existing);
         if (result != null) {
-            throw BusinessException.validation("name", result);
+            throw BusinessException.validation(resolveCategoryErrorField(result), result);
         }
         LOGGER.info("[AdminController#updateCategory] 分类更新成功，categoryId={}，adminId={}",
                 id, admin.getId());
@@ -492,6 +504,10 @@ public class AdminController {
             throw new BusinessException(ErrorCode.ADMIN_REQUIRED);
         }
         return user;
+    }
+
+    private static String resolveCategoryErrorField(String message) {
+        return message.contains("描述") ? "description" : "name";
     }
 
     private static int safeSortOrder(Integer sortOrder) {

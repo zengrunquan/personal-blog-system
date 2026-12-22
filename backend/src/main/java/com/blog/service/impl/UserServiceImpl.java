@@ -75,7 +75,7 @@ public class UserServiceImpl implements UserService {
             return "密码长度必须在6-20个字符之间";
         }
 
-        String safeNickname = HtmlEscapeUtil.escapePlainText(nickname);
+        String safeNickname = HtmlEscapeUtil.normalizePlainText(nickname);
         if (safeNickname.length() > 50) {
             return "昵称长度不能超过50个字符";
         }
@@ -156,13 +156,24 @@ public class UserServiceImpl implements UserService {
             return false;
         }
         if (user.getNickname() != null) {
-            user.setNickname(HtmlEscapeUtil.escapePlainText(user.getNickname()));
+            String normalizedNickname = HtmlEscapeUtil.normalizePlainText(user.getNickname());
+            if (normalizedNickname.isEmpty() || normalizedNickname.length() > 50) {
+                throw new IllegalArgumentException("昵称长度必须在1-50个字符之间");
+            }
+            user.setNickname(normalizedNickname);
         }
         if (user.getBio() != null) {
-            user.setBio(HtmlEscapeUtil.escapeNullablePlainText(user.getBio()));
+            String normalizedBio = HtmlEscapeUtil.normalizeNullablePlainText(user.getBio());
+            if (normalizedBio != null && normalizedBio.length() > 200) {
+                throw new IllegalArgumentException("个人寄语不能超过200个字符");
+            }
+            user.setBio(normalizedBio);
         }
         if (user.getEmail() != null) {
             String trimmedEmail = user.getEmail().trim();
+            if (trimmedEmail.length() > 100) {
+                throw new IllegalArgumentException("邮箱长度不能超过100个字符");
+            }
             user.setEmail(trimmedEmail.isEmpty() ? null : trimmedEmail);
         }
         return userMapper.updateProfile(user) > 0;

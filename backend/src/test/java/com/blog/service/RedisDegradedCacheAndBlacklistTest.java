@@ -2,6 +2,7 @@ package com.blog.service;
 
 import com.blog.entity.Category;
 import com.blog.service.impl.CacheServiceImpl;
+import com.blog.service.impl.OnlineUserServiceImpl;
 import com.blog.service.impl.TokenBlacklistServiceImpl;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,6 +11,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.ZSetOperations;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -81,11 +83,55 @@ class RedisDegradedCacheAndBlacklistTest {
         assertEquals(Optional.of("world"), cacheService.get("blog:test:key2", String.class));
         verify(valueOps, times(1)).set(anyString(), anyString(), any(Duration.class));
 
-        // 3. 冷却期满后 Redis 恢复 -> 自动探测成功并切回 Redis 模式
+        // 3. 冷却期满后 Redis 恢复 -> 自动探测成功并切回 Redis 模式，且未命中时不再跌落读陈旧 localCache
+        cacheService.deleteByPrefix(CacheKeys.CATEGORY_PREFIX);
         clock.advanceSeconds(31);
         when(valueOps.get("blog:test:redis")).thenReturn("\"from-redis\"");
+        when(valueOps.get("blog:test:key")).thenReturn(null);
         assertEquals(Optional.of("from-redis"), cacheService.get("blog:test:redis", String.class));
         assertFalse(cacheService.isRedisDegraded());
+        assertTrue(cacheService.get("blog:test:key", String.class).isEmpty(),
+                "Redis 恢复且未命中时不得回退读取旧 localCache");
+        verify(redisTemplate, times(1)).delete(List.of(
+                CacheKeys.CATEGORIES_ALL,
+                CacheKeys.CATEGORIES_PUBLIC_COUNTS,
+                CacheKeys.CATEGORIES_ADMIN_COUNTS
+        ));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void onlineUserServiceShouldTrackActiveWindowAndDegradeCleanlyWithoutRedis() {
+        AdjustableClock clock = new AdjustableClock(Instant.parse("2026-12-21T00:00:00Z"));
+        OnlineUserService localService = new OnlineUserServiceImpl(null, clock, 30, 30);
+        assertTrue(localService.isRedisDegraded());
+        assertEquals(0, localService.countOnlineUsers());
+
+        localService.markOnline(1);
+        localService.markOnline(2);
+        localService.markOnline(1); // 去重
+        assertEquals(2, localService.countOnlineUsers());
+
+        // 注销或禁用后立即从在线人数移除
+        localService.markOffline(2);
+        assertEquals(1, localService.countOnlineUsers());
+
+        // 超过 30 分钟活跃窗口后自动过期归零
+        clock.advanceSeconds(31 * 60L);
+        assertEquals(0, localService.countOnlineUsers());
+
+        // Redis 可用时通过 ZSet 统计并自动剔除过期成员
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        ZSetOperations<String, String> zSetOps = mock(ZSetOperations.class);
+        when(redisTemplate.opsForZSet()).thenReturn(zSetOps);
+        when(zSetOps.zCard(CacheKeys.ONLINE_USERS_KEY)).thenReturn(3L);
+
+        OnlineUserService redisService = new OnlineUserServiceImpl(redisTemplate, clock, 30, 30);
+        redisService.markOnline(7);
+        assertEquals(3, redisService.countOnlineUsers());
+        verify(zSetOps).add(eq(CacheKeys.ONLINE_USERS_KEY), eq("7"), any(Double.class));
+        redisService.markOffline(7);
+        verify(zSetOps).remove(CacheKeys.ONLINE_USERS_KEY, "7");
     }
 
     @Test

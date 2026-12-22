@@ -2,13 +2,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import { defineComponent, h, type Component } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { articleApi, publicApi, uploadApi } from '@/api/blog'
+import { articleApi, mediaApi, publicApi, uploadApi } from '@/api/blog'
 import { AppError, type Article, type UploadResult } from '@/api/types'
 
 vi.mock('@/api/blog', () => ({
   articleApi: {
     create: vi.fn(),
     update: vi.fn(),
+  },
+  mediaApi: {
+    downloadAttachment: vi.fn(),
   },
   publicApi: {
     articles: vi.fn(),
@@ -877,6 +880,31 @@ describe('EditorView 路由目标一致性', () => {
     await fireEvent.click(screen.getByRole('button', { name: /预览/ }))
     expect(document.querySelector('.preview-body script')).toBeNull()
     expect(document.querySelector('.preview-body')?.textContent).toContain('保留')
+  })
+
+  it('预览区点击受管附件链接应拦截并走 JWT Blob 下载而非裸跳 API', async () => {
+    vi.mocked(publicApi.article).mockResolvedValue({
+      article: {
+        ...article(11, '含附件文章'),
+        content: '<p><a href="/api/files/demo-uuid.pdf/download">下载附件：讲义.pdf</a></p>',
+      },
+      comments: [],
+    })
+    vi.mocked(mediaApi.downloadAttachment).mockResolvedValueOnce('讲义.pdf')
+
+    await mountEditor('/editor/11')
+    await screen.findByDisplayValue('含附件文章')
+    await fireEvent.click(screen.getByRole('button', { name: /预览/ }))
+
+    const link = screen.getByRole('link', { name: '下载附件：讲义.pdf' })
+    const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link.dispatchEvent(clickEvent)
+
+    expect(clickEvent.defaultPrevented).toBe(true)
+    await waitFor(() => {
+      expect(mediaApi.downloadAttachment).toHaveBeenCalledWith('demo-uuid.pdf', '讲义.pdf')
+      expect(screen.getByText('附件「讲义.pdf」已开始下载')).toBeTruthy()
+    })
   })
 
   it('内容必填校验阻止空正文创建', async () => {

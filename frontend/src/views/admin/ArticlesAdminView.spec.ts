@@ -169,4 +169,22 @@ describe('ArticlesAdminView 列排序、CSV/Excel 双导出与 10.18 回退', ()
     expect(screen.getByText('已删除 2 篇文章')).toBeTruthy()
     expect(requestedPages).toEqual([1, 2, 2, 1])
   })
+
+  it('首屏加载失败时点击导出仍保留重试错误页并展示导出反馈，不发生白屏', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(adminApi.articles).mockRejectedValueOnce(
+      new AppError('列表加载失败', 'DATABASE_ERROR'),
+    )
+    vi.mocked(adminApi.exportArticlesCsv).mockResolvedValueOnce('articles.csv')
+
+    await mountAdminArticles()
+    expect(await screen.findByText('列表加载失败')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '重新加载' })).toBeTruthy()
+
+    await fireEvent.click(screen.getByRole('button', { name: /导出 CSV/ }))
+    expect(await screen.findByText('已导出 articles.csv')).toBeTruthy()
+    expect(screen.getByText('列表加载失败')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '重新加载' })).toBeTruthy()
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+  })
 })

@@ -16,6 +16,7 @@ import AdminLayout from '@/components/layout/AdminLayout.vue'
 import AppPagination from '@/components/common/AppPagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import PageState from '@/components/common/PageState.vue'
+import { formatServerDate } from '@/utils/date'
 import { fetchPageWithFallback } from '@/utils/pagination'
 
 const PAGE_SIZE = 15
@@ -32,7 +33,8 @@ const page = ref(1)
 const sortBy = ref<AdminArticleSortBy>('createTime')
 const sortOrder = ref<SortOrder>('desc')
 const loading = ref(true)
-const error = ref('')
+const loadError = ref('')
+const actionError = ref('')
 const feedback = ref('')
 const selected = ref<number[]>([])
 const deleteTarget = ref<Article | null>(null)
@@ -51,7 +53,7 @@ function ariaSortFor(field: AdminArticleSortBy): 'ascending' | 'descending' | 'n
 async function load(): Promise<void> {
   const seq = ++requestSeq
   loading.value = true
-  error.value = ''
+  loadError.value = ''
   try {
     // 修复 10.18：单删/批删清空末页后自动回退至 totalPages（最多一次）。
     const outcome = await fetchPageWithFallback(page.value, (targetPage) =>
@@ -68,7 +70,7 @@ async function load(): Promise<void> {
     selected.value = []
   } catch (caught) {
     if (disposed || seq !== requestSeq) return
-    error.value = caught instanceof AppError ? caught.message : '文章列表加载失败'
+    loadError.value = caught instanceof AppError ? caught.message : '文章列表加载失败'
     console.error(`[DEBUG] ${new Date().toISOString()} [ArticlesAdminView.load] 加载失败`, caught)
   } finally {
     if (!disposed && seq === requestSeq) {
@@ -79,12 +81,16 @@ async function load(): Promise<void> {
 
 async function changePage(next: number): Promise<void> {
   feedback.value = ''
+  actionError.value = ''
+  selected.value = []
   page.value = next
   await load()
 }
 
 async function toggleSort(field: AdminArticleSortBy): Promise<void> {
   feedback.value = ''
+  actionError.value = ''
+  selected.value = []
   if (sortBy.value === field) {
     sortOrder.value = sortOrder.value === 'desc' ? 'asc' : 'desc'
   } else {
@@ -101,9 +107,9 @@ function toggleAll(event: Event): void {
 }
 
 async function remove(ids: number[]): Promise<void> {
-  if (ids.length === 0) return
+  if (ids.length === 0 || busy.value) return
   busy.value = true
-  error.value = ''
+  actionError.value = ''
   feedback.value = ''
   try {
     const firstId = ids[0]
@@ -118,12 +124,13 @@ async function remove(ids: number[]): Promise<void> {
     }
     deleteTarget.value = null
     batchConfirm.value = false
+    selected.value = []
     await load()
   } catch (caught) {
     if (disposed) return
     deleteTarget.value = null
     batchConfirm.value = false
-    error.value = caught instanceof AppError ? caught.message : '文章删除失败'
+    actionError.value = caught instanceof AppError ? caught.message : '文章删除失败'
     console.error(`[DEBUG] ${new Date().toISOString()} [ArticlesAdminView.remove] 删除失败`, caught)
   } finally {
     if (!disposed) {
@@ -135,7 +142,7 @@ async function remove(ids: number[]): Promise<void> {
 async function handleExport(format: 'csv' | 'excel'): Promise<void> {
   if (exporting.value !== null) return
   exporting.value = format
-  error.value = ''
+  actionError.value = ''
   feedback.value = ''
   try {
     const savedName =
@@ -144,7 +151,7 @@ async function handleExport(format: 'csv' | 'excel'): Promise<void> {
     feedback.value = `已导出 ${savedName}`
   } catch (caught) {
     if (disposed) return
-    error.value = caught instanceof AppError ? caught.message : '文章导出失败，请稍后重试'
+    actionError.value = caught instanceof AppError ? caught.message : '文章导出失败，请稍后重试'
     console.error(
       `[DEBUG] ${new Date().toISOString()} [ArticlesAdminView.handleExport] 导出失败`,
       caught,
@@ -194,11 +201,12 @@ onBeforeUnmount(() => {
         </button>
       </div></template
     >
+    <p v-if="actionError" class="form-error page-error" role="alert">{{ actionError }}</p>
+    <p v-if="feedback" class="form-success page-feedback" role="status">{{ feedback }}</p>
     <PageState v-if="loading" type="loading" />
-    <PageState v-else-if="error && !result" type="error" :message="error" @retry="load" />
+    <PageState v-else-if="loadError && !result" type="error" :message="loadError" @retry="load" />
     <template v-else-if="result">
-      <p v-if="error" class="form-error page-error" role="alert">{{ error }}</p>
-      <p v-if="feedback" class="form-success page-feedback" role="status">{{ feedback }}</p>
+      <p v-if="loadError" class="form-error page-error" role="alert">{{ loadError }}</p>
       <PageState v-if="!result.items.length" type="empty" message="当前暂无文章数据。" />
       <template v-else>
         <div class="mobile-sort-bar" role="group" aria-label="文章列表排序">
@@ -317,11 +325,7 @@ onBeforeUnmount(() => {
                 </td>
                 <td data-label="阅读">{{ article.viewCount ?? 0 }}</td>
                 <td data-label="发布时间">
-                  {{
-                    article.createTime
-                      ? new Date(article.createTime).toLocaleDateString('zh-CN')
-                      : '—'
-                  }}
+                  {{ formatServerDate(article.createTime) }}
                 </td>
                 <td data-label="操作">
                   <div class="table-actions">

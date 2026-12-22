@@ -5,6 +5,7 @@ import { adminApi, type DashboardData } from '@/api/blog'
 import { AppError } from '@/api/types'
 import PageState from '@/components/common/PageState.vue'
 import AdminLayout from '@/components/layout/AdminLayout.vue'
+import { formatServerDate } from '@/utils/date'
 
 const data = ref<DashboardData | null>(null)
 const loading = ref(true)
@@ -62,7 +63,7 @@ onMounted(() => void load())
             >
             <strong>{{ article.title }}</strong
             ><span>{{ article.authorNickname || article.authorName || '—' }}</span
-            ><time>{{ new Date(article.createTime || '').toLocaleDateString('zh-CN') }}</time>
+            ><time>{{ formatServerDate(article.createTime) }}</time>
           </RouterLink>
         </div>
       </section>
